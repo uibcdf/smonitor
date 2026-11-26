@@ -108,6 +108,25 @@ support correlation and should not be treated as a secrecy guarantee.
 The default `collect_bundle()` and `export_bundle()` remain the rich support
 artifacts and keep their existing export behavior and redaction options.
 
+### Select one attempt from a shared buffer
+
+Pass the attempt's `correlation_id` to `collect_identity_bundle()` or
+`export_identity_bundle()` to select its retained events.
+
+```python
+smonitor.export_identity_bundle(
+    "attempt-identities.json", correlation_id="attempt-42",
+    allowed_codes={"MYLIB-W001"}
+)
+```
+
+Selection uses an exact string match before applying `max_events`. The
+correlation ID serves as a local selector. Coverage counts describe matching
+retained events and carry the fixed marker `"scope": "correlation_id"`.
+The comparison output identifies scoped captures and reports their actual
+coverage, including empty selections. Other attempts remain available in the
+same buffer.
+
 ### Compare two identity captures
 
 Pass the current and previous `smonitor.identity-bundle@1` files to the

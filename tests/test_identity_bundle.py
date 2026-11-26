@@ -146,6 +146,99 @@ def test_identity_bundle_rejects_invalid_allowlist(codes):
         smonitor.collect_identity_bundle(allowed_codes=codes)
 
 
+def test_identity_bundle_selects_correlation_before_counting_and_limiting_events():
+    handler = MemoryHandler()
+    manager = smonitor.configure(
+        handlers=[handler],
+        level="WARNING",
+        event_buffer_size=10,
+        duplicate_policy="off",
+        capture_logging=False,
+        capture_warnings=False,
+        capture_exceptions=False,
+    )
+    attempt = "synthetic-private-attempt"
+    manager.emit("WARNING", "Earlier", code="T-W001", correlation_id=attempt)
+    manager.emit("WARNING", "Later", code="T-W002", correlation_id=attempt)
+    manager.emit("WARNING", "Other attempt", code="T-W003", correlation_id=attempt.upper())
+    retained = manager.recent_events()
+
+    bundle = smonitor.collect_identity_bundle(
+        correlation_id=attempt, max_events=1, allowed_codes={"T-W001", "T-W002", "T-W003"}
+    )
+
+    assert [event["code"] for event in bundle["events"]] == ["T-W002"]
+    assert bundle["coverage"] == {
+        "scope": "correlation_id",
+        "retained_events": 2,
+        "selected_events": 1,
+        "limit": 1,
+        "omitted_before_selection": 1,
+        "codes_omitted": 0,
+        "history_complete": False,
+        "pending_summaries_flushed": False,
+    }
+    assert attempt not in json.dumps(bundle)
+    assert manager.recent_events() == retained
+    assert len(handler.events) == len(retained)
+
+    empty = smonitor.collect_identity_bundle(correlation_id=attempt, max_events=0)
+    assert empty["events"] == []
+    assert empty["coverage"]["omitted_before_selection"] == 2
+
+
+def test_export_compares_correlated_attempts_from_one_buffer(tmp_path):
+    manager = smonitor.configure(
+        handlers=[MemoryHandler()],
+        level="WARNING",
+        event_buffer_size=10,
+        capture_logging=False,
+        capture_warnings=False,
+        capture_exceptions=False,
+    )
+    failed = "synthetic-failed-attempt"
+    corrected = "synthetic-corrected-attempt"
+    unrelated = "synthetic-unrelated-attempt"
+    with smonitor.diagnostic_scope(safe_extra={"correlation_id": failed}):
+        manager.emit("ERROR", "Synthetic mismatch", code="T-E001")
+    manager.emit("WARNING", "Unrelated warning", code="T-W002", correlation_id=unrelated)
+    retained = manager.recent_events()
+    allowed_codes = {"T-E001", "T-W002"}
+
+    previous = smonitor.export_identity_bundle(
+        tmp_path / "before.json", correlation_id=failed, allowed_codes=allowed_codes
+    )
+    current = smonitor.export_identity_bundle(
+        tmp_path / "after.json", correlation_id=corrected, allowed_codes=allowed_codes
+    )
+    result = smonitor.compare_bundles(current, previous)
+
+    assert result["code_delta"] == {"T-E001": {"before": 1, "after": 0, "delta": -1}}
+    assert result["coverage"]["previous"]["scope"] == "correlation_id"
+    assert result["coverage"]["previous"]["retained_events"] == 1
+    assert result["coverage"]["current"]["scope"] == "correlation_id"
+    assert result["coverage"]["current"]["retained_events"] == 0
+    assert result["coverage"]["current"]["history_complete"] is False
+    markdown = smonitor.format_bundle_comparison_markdown(result)
+    assert "| previous (correlation ID) |" in markdown
+    assert "| current (correlation ID) |" in markdown
+    for selector in (failed, corrected, unrelated):
+        assert selector not in previous.read_text(encoding="utf-8")
+        assert selector not in current.read_text(encoding="utf-8")
+        assert selector not in json.dumps(result)
+        assert selector not in markdown
+
+    other = smonitor.collect_identity_bundle(correlation_id=unrelated, allowed_codes=allowed_codes)
+    assert [event["code"] for event in other["events"]] == ["T-W002"]
+    assert manager.recent_events() == retained
+
+
+@pytest.mark.parametrize("correlation_id", [False, 42, ["attempt"]])
+def test_identity_bundle_rejects_nonstring_correlation_id(correlation_id):
+    with pytest.raises(ValueError, match="correlation ID"):
+        smonitor.collect_identity_bundle(correlation_id=correlation_id)
+
+
 @pytest.fixture
 def identity_capture_pair(tmp_path):
     manager = smonitor.configure(
@@ -250,6 +343,7 @@ def test_compare_rejects_identity_comparison_results(identity_capture_pair):
         ("coverage", "history_complete", True),
         ("coverage", "selected_events", 2),
         ("coverage", "codes_omitted", 0),
+        ("coverage", "scope", "synthetic private text"),
         ("event", "code", "synthetic private text"),
         ("event", "fingerprint", "synthetic private text"),
     ],

@@ -21,6 +21,7 @@ from smonitor.core.manager import get_manager
 _IDENTITY_BUNDLE_SCHEMA_PREFIX = "smonitor.identity-bundle"
 _IDENTITY_BUNDLE_SCHEMA = f"{_IDENTITY_BUNDLE_SCHEMA_PREFIX}@1"
 _IDENTITY_COMPARISON_SCHEMA = "smonitor.identity-bundle-comparison@1"
+_IDENTITY_CORRELATION_SCOPE = "correlation_id"
 _IDENTITY_COVERAGE_COUNTS = (
     "retained_events",
     "selected_events",
@@ -196,6 +197,9 @@ def _identity_observations(bundle):
     coverage = bundle.get("coverage")
     if not isinstance(events, list) or not isinstance(coverage, dict):
         raise BundleComparisonError()
+    correlation_scoped = "scope" in coverage
+    if correlation_scoped and coverage["scope"] != _IDENTITY_CORRELATION_SCOPE:
+        raise BundleComparisonError()
 
     counts = {key: coverage.get(key) for key in _IDENTITY_COVERAGE_COUNTS}
     if any(type(value) is not int or value < 0 for value in counts.values()):
@@ -236,16 +240,15 @@ def _identity_observations(bundle):
 
     if counts["codes_omitted"] != selected - sum(codes.values()):
         raise BundleComparisonError()
-    return (
-        {
-            **counts,
-            "fingerprints_omitted": selected - sum(fingerprints.values()),
-            "history_complete": False,
-            "pending_summaries_flushed": False,
-        },
-        fingerprints,
-        codes,
-    )
+    observed_coverage = {
+        **counts,
+        "fingerprints_omitted": selected - sum(fingerprints.values()),
+        "history_complete": False,
+        "pending_summaries_flushed": False,
+    }
+    if correlation_scoped:
+        observed_coverage["scope"] = _IDENTITY_CORRELATION_SCOPE
+    return observed_coverage, fingerprints, codes
 
 
 def compare_bundles(current_path: str | Path, previous_path: str | Path) -> Dict[str, Any]:
@@ -301,8 +304,13 @@ def _format_identity_comparison_markdown(diff):
     ]
     for capture in ("previous", "current"):
         coverage = diff["coverage"][capture]
+        label = (
+            f"{capture} (correlation ID)"
+            if coverage.get("scope") == _IDENTITY_CORRELATION_SCOPE
+            else capture
+        )
         lines.append(
-            f"| {capture} | {coverage['selected_events']} | {coverage['retained_events']} | "
+            f"| {label} | {coverage['selected_events']} | {coverage['retained_events']} | "
             f"{coverage['limit']} | {coverage['omitted_before_selection']} | "
             f"{coverage['codes_omitted']} | {coverage['fingerprints_omitted']} |"
         )
@@ -470,14 +478,20 @@ def collect_bundle(
 
 
 def collect_identity_bundle(
-    *, max_events: int = _IDENTITY_BUNDLE_MAX_EVENTS, allowed_codes: Iterable[str] = ()
+    *,
+    max_events: int = _IDENTITY_BUNDLE_MAX_EVENTS,
+    allowed_codes: Iterable[str] = (),
+    correlation_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Collect a bounded, nonemitting snapshot of retained event identities.
 
     This is an opt-in narrow support artifact, not a redaction of a rich bundle.
     Only caller-approved code identifiers may appear as strings from events.
+    A correlation ID selects matching retained events before the event limit.
     Retention, filtering, and pending summaries can make history incomplete.
     """
+    if correlation_id is not None and type(correlation_id) is not str:
+        raise ValueError(INTERNAL_CODES["SMONITOR-BUNDLE-CORRELATION-INVALID"]["message"])
     if type(max_events) is not int or max_events < 0 or type(allowed_codes) is str:
         raise ValueError(INTERNAL_CODES["SMONITOR-BUNDLE-SELECTION-INVALID"]["message"])
     try:
@@ -491,6 +505,12 @@ def collect_identity_bundle(
 
     approved = set(codes)
     retained = get_manager().recent_events()
+    if correlation_id is not None:
+        retained = [
+            event
+            for event in retained
+            if type(event_id := event.get("correlation_id")) is str and event_id == correlation_id
+        ]
     limit = min(max_events, _IDENTITY_BUNDLE_MAX_EVENTS)
     selected = retained[-limit:] if limit else []
     events = []
@@ -510,19 +530,22 @@ def collect_identity_bundle(
             }
         )
 
+    coverage: Dict[str, Any] = {
+        "retained_events": len(retained),
+        "selected_events": len(events),
+        "limit": limit,
+        "omitted_before_selection": len(retained) - len(events),
+        "codes_omitted": sum(event["code"] is None for event in events),
+        "history_complete": False,
+        "pending_summaries_flushed": False,
+    }
+    if correlation_id is not None:
+        coverage["scope"] = _IDENTITY_CORRELATION_SCOPE
     return {
         "schema": _IDENTITY_BUNDLE_SCHEMA,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "producer": "smonitor",
-        "coverage": {
-            "retained_events": len(retained),
-            "selected_events": len(events),
-            "limit": limit,
-            "omitted_before_selection": len(retained) - len(events),
-            "codes_omitted": sum(event["code"] is None for event in events),
-            "history_complete": False,
-            "pending_summaries_flushed": False,
-        },
+        "coverage": coverage,
         "events": events,
         "omitted": list(_IDENTITY_OMISSIONS),
     }
@@ -533,13 +556,16 @@ def export_identity_bundle(
     *,
     max_events: int = _IDENTITY_BUNDLE_MAX_EVENTS,
     allowed_codes: Iterable[str] = (),
+    correlation_id: Optional[str] = None,
     force: bool = False,
 ) -> Path:
     """Write one identity bundle JSON file without loading project configuration."""
     path = Path(path)
     if path.exists() and not force:
         raise FileExistsError(path)
-    bundle = collect_identity_bundle(max_events=max_events, allowed_codes=allowed_codes)
+    bundle = collect_identity_bundle(
+        max_events=max_events, allowed_codes=allowed_codes, correlation_id=correlation_id
+    )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(bundle, ensure_ascii=False, indent=2), encoding="utf-8")
     return path

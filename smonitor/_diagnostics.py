@@ -37,6 +37,9 @@ CODES = {
     "SMONITOR-BUNDLE-SELECTION-INVALID": {
         "message": "Invalid identity bundle selection; use a nonnegative event limit and approved code identifiers.",
     },
+    "SMONITOR-BUNDLE-CORRELATION-INVALID": {
+        "message": "An identity bundle correlation ID must be a string.",
+    },
     "SMONITOR-BUNDLE-COMPARISON-INVALID": {
         "message": "Invalid bundle comparison input.",
         "user_hint": "Compare two rich bundles or two supported identity bundles with consistent coverage.",
