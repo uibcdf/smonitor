@@ -1,3 +1,4 @@
+import csv
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -35,11 +36,18 @@ def test_span_respects_sampling(monkeypatch):
 
 
 def test_export_timeline_json_and_csv(tmp_path: Path):
+    hook_calls = []
+
+    def hardware_hook():
+        hook_calls.append(True)
+        return {"device_count": 1}
+
     smonitor.configure(
         profile="user",
         profiling=True,
         profiling_buffer_size=10,
         profiling_sample_rate=1.0,
+        profiling_hooks=[hardware_hook],
     )
     with profiling.span("block", detail="ok"):
         pass
@@ -48,11 +56,17 @@ def test_export_timeline_json_and_csv(tmp_path: Path):
     csv_path = tmp_path / "timeline.csv"
     profiling.export_timeline(str(json_path), format="json")
     profiling.export_timeline(str(csv_path), format="csv")
-    assert json_path.exists()
-    assert csv_path.exists()
-    assert "duration_ms" in json_path.read_text(encoding="utf-8")
+    assert hook_calls == []
+
     (entry,) = json.loads(json_path.read_text(encoding="utf-8"))
+    report = smonitor.report()
+    assert hook_calls == [True]
+    assert report["profiling_meta"] == {"device_count": 1}
+    assert report["timeline"] == [entry]
     assert datetime.fromisoformat(entry["timestamp"]).tzinfo == timezone.utc
+    with csv_path.open(encoding="utf-8", newline="") as stream:
+        (csv_entry,) = csv.DictReader(stream)
+    assert csv_entry == {key: str(value) for key, value in entry.items()}
 
 
 def test_export_timeline_csv_empty_does_not_create_file(tmp_path: Path):

@@ -173,6 +173,10 @@ def _top_items(mapping: Dict[str, int], limit: int = 5) -> List[Dict[str, Any]]:
     return [{"key": key, "count": count} for key, count in ordered[:limit]]
 
 
+def _serialize_timeline(entries: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return [{**entry, "timestamp": entry["timestamp"].isoformat()} for entry in entries]
+
+
 @dataclass(frozen=True)
 class ManagerConfig:
     level: str = "WARNING"
@@ -1161,6 +1165,11 @@ class Manager:
             return []
         return list(self._event_buffer[-limit:])
 
+    def _timeline_for_export(self) -> List[Dict[str, Any]]:
+        with self._profiling_lock:
+            timeline = list(self._timeline)
+        return _serialize_timeline(timeline)
+
     def report(self) -> Dict[str, Any]:
         timings_summary = {}
         with self._profiling_lock:
@@ -1326,9 +1335,7 @@ class Manager:
             "timings": timings_summary,
             "timings_by_module": timings_by_module,
             "timings_by_tag": timings_by_tag,
-            "timeline": [
-                {**entry, "timestamp": entry["timestamp"].isoformat()} for entry in timeline
-            ],
+            "timeline": _serialize_timeline(timeline),
             "profiling_meta": profiling_meta,
             "peak_memory": None,
             "events_buffered": len(self._event_buffer),

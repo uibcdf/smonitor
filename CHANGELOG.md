@@ -33,6 +33,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the timeline.
 - Skip redundant-conversion recording when monitoring is disabled or capture
   policy restricts caller context or extra fields.
+- Export profiling timelines directly from retained entries. Timing summaries
+  and hardware hooks run when building a full report.
 
 ## [0.22.1] - 2026-11-04
 

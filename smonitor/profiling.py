@@ -57,23 +57,24 @@ def span(name: str, **meta: Any):
 
 
 def export_timeline(path: str, format: str = "json") -> None:
-    import csv
-    import json
+    """Write the retained profiling timeline as JSON or CSV."""
+    if format not in ("json", "csv"):
+        raise ValueError("Unsupported format")
 
-    manager = get_manager()
-    timeline = manager.report().get("timeline", [])
+    timeline = get_manager()._timeline_for_export()
     if format == "json":
+        import json
+
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(timeline, fh, ensure_ascii=False, indent=2)
         return
-    if format == "csv":
-        if not timeline:
-            return
-        keys = sorted({k for row in timeline for k in row.keys()})
-        with open(path, "w", encoding="utf-8", newline="") as fh:
-            writer = csv.DictWriter(fh, fieldnames=keys)
-            writer.writeheader()
-            for row in timeline:
-                writer.writerow(row)
+    if not timeline:
         return
-    raise ValueError("Unsupported format")
+
+    import csv
+
+    keys = sorted({key for entry in timeline for key in entry})
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=keys)
+        writer.writeheader()
+        writer.writerows(timeline)

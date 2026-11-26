@@ -66,6 +66,8 @@ export_timeline("timeline.csv", format="csv")
 
 The timeline retains the newest `profiling_buffer_size` entries. Reducing the
 size trims the timeline immediately. Setting it to zero clears the timeline.
+Both export formats read the retained entries directly. Profiling hooks run when
+building a full report.
 
 ## 5. Optional hardware hooks (GPU/accelerators)
 
