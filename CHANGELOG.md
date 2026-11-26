@@ -25,6 +25,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   exported events. Nested redaction leaves retained events intact.
 - Slow-call checks use the threshold from the start of each call, even if a
   recursive call changes the configuration.
+- Apply timeline buffer limits immediately when reconfiguring profiling.
+  Reducing the limit keeps the newest entries, and setting it to zero clears
+  the timeline.
 
 ## [0.22.1] - 2026-11-04
 

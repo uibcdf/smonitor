@@ -246,7 +246,6 @@ def test_manager_remove_handler_present_and_recent_events_limit_positive():
 def test_manager_record_timing_no_buffer_and_trim_behavior():
     manager = get_manager()
     manager.configure(handlers=[], profiling_buffer_size=0)
-    manager._timeline = []
     manager.record_timing("pkg.fn", 1.0)
     assert manager.report()["timeline"] == []
 

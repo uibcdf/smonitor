@@ -96,6 +96,42 @@ def test_report_exposes_timings_by_tag():
     assert report["timings_by_tag"]["structure"]["count"] >= 1
 
 
+def test_reconfiguring_the_timeline_applies_the_new_limit_immediately():
+    manager = smonitor.configure(handlers=[], profiling_buffer_size=4)
+    for duration in (1.0, 2.0, 3.0, 4.0):
+        manager.record_timing("pkg.work", duration, tags=["analysis"])
+
+    smonitor.configure(profiling_buffer_size=2)
+    report = smonitor.report()
+    assert [entry["duration_ms"] for entry in report["timeline"]] == [3.0, 4.0]
+    assert report["timings_by_tag"]["analysis"]["count"] == 2
+
+    manager.record_timing("pkg.work", 5.0)
+    assert [entry["duration_ms"] for entry in smonitor.report()["timeline"]] == [4.0, 5.0]
+
+    smonitor.configure(profiling_buffer_size=0)
+    assert smonitor.report()["timeline"] == []
+    manager.record_timing("pkg.work", 6.0)
+    assert smonitor.report()["timings"]["pkg.work"]["count"] == 6
+    assert smonitor.report()["timeline"] == []
+
+    smonitor.configure(profiling_buffer_size=3)
+    manager.record_timing("pkg.work", 7.0)
+    assert [entry["duration_ms"] for entry in smonitor.report()["timeline"]] == [7.0]
+
+
+def test_manager_config_path_applies_the_timeline_limit(tmp_path):
+    manager = smonitor.configure(handlers=[], profiling_buffer_size=4)
+    manager.record_timing("pkg.work", 1.0)
+    manager.record_timing("pkg.work", 2.0)
+    config = tmp_path / "_smonitor.py"
+    config.write_text('SMONITOR = {"profiling_buffer_size": 1}\n', encoding="utf-8")
+
+    manager.configure(config_path=config, handlers=[])
+
+    assert [entry["duration_ms"] for entry in smonitor.report()["timeline"]] == [2.0]
+
+
 def test_slow_signal_event_is_emitted_when_threshold_is_crossed():
     manager = smonitor.configure(
         profile="dev",

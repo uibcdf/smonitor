@@ -7,6 +7,7 @@ import inspect
 import re
 import threading
 import warnings
+from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -221,8 +222,9 @@ class Manager:
             "errors_total": 0,
         }
         self._handler_errors: Dict[str, int] = {}
+        self._profiling_lock = threading.RLock()
         self._timings: Dict[str, List[float]] = {}
-        self._timeline: List[Dict[str, Any]] = []
+        self._timeline: deque[Dict[str, Any]] = deque()
         self._event_buffer: List[Dict[str, Any]] = []
         self._runtime_warnings: List[str] = []
         self._degraded_handlers_announced: set[str] = set()
@@ -249,6 +251,7 @@ class Manager:
             show_traceback=config_block.get("show_traceback"),
             args_summary=config_block.get("args_summary"),
             profiling=config_block.get("profiling"),
+            profiling_buffer_size=config_block.get("profiling_buffer_size"),
             strict_signals=config_block.get("strict_signals"),
             strict_schema=config_block.get("strict_schema"),
             enabled=config_block.get("enabled"),
@@ -282,8 +285,9 @@ class Manager:
 
     @enabled.setter
     def enabled(self, value: bool) -> None:
-        self._config = replace(self._config, enabled=bool(value))
-        set_signals_enabled(self._config.enabled)
+        with self._profiling_lock:
+            self._config = replace(self._config, enabled=bool(value))
+            set_signals_enabled(self._config.enabled)
 
     def configure(
         self,
@@ -362,7 +366,15 @@ class Manager:
             if value is not None
         }
         if config_updates:
-            self._config = replace(self._config, **config_updates)
+            with self._profiling_lock:
+                config = replace(self._config, **config_updates)
+                if profiling_buffer_size is not None:
+                    if profiling_buffer_size <= 0:
+                        self._timeline.clear()
+                    else:
+                        while len(self._timeline) > profiling_buffer_size:
+                            self._timeline.popleft()
+                self._config = config
             if event_buffer_size is not None:
                 self._resize_event_buffer()
         with self._catalog_lock:
@@ -371,7 +383,8 @@ class Manager:
             if signals is not None:
                 self._signals = signals
         if enabled is not None:
-            set_signals_enabled(self._config.enabled)
+            with self._profiling_lock:
+                set_signals_enabled(self._config.enabled)
         if run_id is not None:
             self._run_id = run_id
         if session_id is not None:
@@ -475,9 +488,11 @@ class Manager:
         if not get_capture_policy().extra:
             meta = capture_facts()
             tags = None
-        self._timings.setdefault(key, []).append(duration_ms)
-        # timeline buffer
-        if self._config.profiling_buffer_size > 0:
+        with self._profiling_lock:
+            self._timings.setdefault(key, []).append(duration_ms)
+            size = self._config.profiling_buffer_size
+            if size <= 0:
+                return
             entry = {
                 "key": key,
                 "duration_ms": duration_ms,
@@ -490,8 +505,8 @@ class Manager:
             if tags:
                 entry["tags"] = list(tags)
             self._timeline.append(entry)
-            if len(self._timeline) > self._config.profiling_buffer_size:
-                self._timeline.pop(0)
+            if len(self._timeline) > size:
+                self._timeline.popleft()
 
     def resolve(
         self,
@@ -1115,19 +1130,21 @@ class Manager:
 
     def report(self) -> Dict[str, Any]:
         timings_summary = {}
-        for key, values in self._timings.items():
-            if not values:
-                continue
-            values_sorted = sorted(values)
-            n = len(values_sorted)
-            p50 = values_sorted[int(0.5 * (n - 1))]
-            p95 = values_sorted[int(0.95 * (n - 1))]
-            timings_summary[key] = {
-                "count": n,
-                "p50_ms": p50,
-                "p95_ms": p95,
-                "max_ms": max(values_sorted),
-            }
+        with self._profiling_lock:
+            for key, values in self._timings.items():
+                if not values:
+                    continue
+                values_sorted = sorted(values)
+                n = len(values_sorted)
+                p50 = values_sorted[int(0.5 * (n - 1))]
+                p95 = values_sorted[int(0.95 * (n - 1))]
+                timings_summary[key] = {
+                    "count": n,
+                    "p50_ms": p50,
+                    "p95_ms": p95,
+                    "max_ms": max(values_sorted),
+                }
+            timeline = list(self._timeline)
         # Aggregate by module prefix
         timings_by_module: Dict[str, Dict[str, float]] = {}
         for key, summary in timings_summary.items():
@@ -1143,7 +1160,7 @@ class Manager:
 
         timings_by_tag: Dict[str, Dict[str, float]] = {}
         durations_by_tag: Dict[str, List[float]] = {}
-        for entry in self._timeline:
+        for entry in timeline:
             if "duration_ms" not in entry:
                 continue
             for tag in entry.get("tags", []) or []:
@@ -1276,7 +1293,7 @@ class Manager:
             "timings": timings_summary,
             "timings_by_module": timings_by_module,
             "timings_by_tag": timings_by_tag,
-            "timeline": list(self._timeline),
+            "timeline": timeline,
             "profiling_meta": profiling_meta,
             "peak_memory": None,
             "events_buffered": len(self._event_buffer),
