@@ -11,12 +11,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Select identity bundle events by correlation ID for comparing attempts in a
   shared event buffer. Comparison output identifies correlation-scoped coverage.
 
+### Changed
+
+- Reduce the overhead of synchronous `@signal` calls when profiling, slow-call
+  detection, and argument summaries are off and no custom extras are needed.
+  Nested calls still record counts and diagnostic context.
+
 ### Fixed
 
 - CLI validation, checks, reports, and exports use the same selected project
   configuration throughout each invocation.
 - Bundle redaction and omission options cover incident summaries as well as
   exported events. Nested redaction leaves retained events intact.
+- Slow-call checks use the threshold from the start of each call, even if a
+  recursive call changes the configuration.
 
 ## [0.22.1] - 2026-11-04
 

@@ -1,9 +1,4 @@
-"""Invariants of the `@signal` hot path.
-
-The wrapper caches configuration-derived decisions and stores breadcrumb frames
-in a compact list rather than an object. Both are invisible when they work and
-silent when they break, so the behaviour they must preserve is pinned here.
-"""
+"""Invariants of the `@signal` call path and its configuration snapshots."""
 
 from __future__ import annotations
 
@@ -17,9 +12,7 @@ def _configured(**kwargs):
     return handler
 
 
-class TestConfigPlanCache:
-    """The cached plan is keyed on config identity; `configure()` must invalidate it."""
-
+class TestRuntimeConfig:
     def test_enabling_profiling_after_first_call_takes_effect(self):
         _configured(profile="user", level="INFO", profiling=False)
 
@@ -87,8 +80,49 @@ class TestConfigPlanCache:
         work()
         assert len(handler.events) == 2
 
+    def test_recursive_reconfiguration_preserves_the_outer_slow_threshold(self, monkeypatch):
+        handler = _configured(
+            profile="user", level="WARNING", slow_signal_ms=5.0, slow_signal_level="WARNING"
+        )
+        clock = iter((0.0, 0.001, 0.002, 0.020))
+        monkeypatch.setattr("smonitor.core.decorator.perf_counter", lambda: next(clock))
+
+        @smonitor.signal
+        def work(depth):
+            if depth:
+                smonitor.configure(slow_signal_ms=50.0)
+                work(depth - 1)
+
+        work(1)
+
+        (event,) = handler.events
+        assert event["code"] == "SMONITOR-SIGNAL-SLOW"
+        assert event["extra"]["threshold_ms"] == 5.0
+        assert event["extra"]["duration_ms"] == 20.0
+        assert len(event["context"]["frames"]) == 1
+
 
 class TestFrameContents:
+    def test_nested_successful_calls_keep_breadcrumbs_and_call_counts(self):
+        handler = _configured(profile="user", level="WARNING")
+
+        @smonitor.signal(tags=["inner"])
+        def inner():
+            smonitor.emit("WARNING", "Nested observation", code="HP-3")
+            return 1
+
+        @smonitor.signal(tags=["outer"])
+        def outer():
+            return inner()
+
+        assert outer() == 1
+        assert smonitor.report()["calls_total"] == 2
+        frames = handler.events[-1]["context"]["frames"]
+        assert [frame["function"] for frame in frames] == ["outer", "inner"]
+        assert [frame["tags"] for frame in frames] == [["outer"], ["inner"]]
+        smonitor.emit("WARNING", "Outside observation", code="HP-4")
+        assert handler.events[-1]["context"] is None
+
     def test_slow_signal_event_carries_its_duration(self):
         """The frame is populated before it is popped, so the event sees it."""
         handler = _configured(

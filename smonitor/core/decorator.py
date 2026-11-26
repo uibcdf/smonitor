@@ -91,35 +91,7 @@ def signal(
         signal_label = f"{fn_module}.{fn.__name__}"
         fn_name = fn.__name__
 
-        # Per-call decisions derived from the configuration, cached because the
-        # config rarely changes but is consulted on every call. `ManagerConfig`
-        # is a frozen dataclass that `configure()` replaces wholesale, so object
-        # identity is an exact invalidation signal — there is no version counter
-        # anyone could forget to bump.
-        # Layout: [config, profiling, sample_rate, slow_ms, args_summary]
-        plan: list[Any] = [None, False, 1.0, 0.0, False]
-
-        def begin(args, kwargs):
-            if not runtime.signals_enabled:
-                return None
-            policy = get_capture_policy()
-
-            try:
-                manager = get_manager()
-                config = manager.config
-                if config is not plan[0]:
-                    plan[0] = config
-                    plan[1] = config.profiling
-                    plan[2] = config.profiling_sample_rate
-                    plan[3] = config.slow_signal_ms
-                    plan[4] = config.args_summary
-            except Exception as exc:
-                _signal_warning("setup", signal_label, exc)
-                return None
-
-            if not config.enabled:
-                return None
-
+        def prepare_call(manager, config, policy, args, kwargs):
             try:
                 manager.record_call()
             except Exception as exc:
@@ -129,8 +101,8 @@ def signal(
             should_measure_slow = False
             start = None
             try:
-                should_profile = plan[1] and random() <= plan[2]
-                should_measure_slow = plan[3] > 0
+                should_profile = config.profiling and random() <= config.profiling_sample_rate
+                should_measure_slow = config.slow_signal_ms > 0
                 if should_profile or should_measure_slow:
                     start = perf_counter()
             except Exception as exc:
@@ -138,7 +110,9 @@ def signal(
 
             try:
                 args_summary = (
-                    _summarize_args(args, kwargs) if plan[4] and policy.arguments else None
+                    _summarize_args(args, kwargs)
+                    if config.args_summary and policy.arguments
+                    else None
                 )
             except Exception as exc:
                 _signal_warning("argument summary", signal_label, exc)
@@ -147,7 +121,7 @@ def signal(
             frame_extra = None
             if not policy.extra:
                 frame_extra = capture_facts()
-            if extra_factory is not None and policy.extra:
+            elif extra_factory is not None:
                 try:
                     frame_extra = extra_factory(args, kwargs)
                 except Exception as exc:
@@ -274,12 +248,12 @@ def signal(
                             tags=tags if policy.extra else None,
                             meta=frame_extra,
                         )
-                    if should_measure_slow and duration_ms >= plan[3]:
+                    if should_measure_slow and duration_ms >= config.slow_signal_ms:
                         extra = {
                             "module": module,
                             "function": fn_name,
                             "duration_ms": duration_ms,
-                            "threshold_ms": plan[3],
+                            "threshold_ms": config.slow_signal_ms,
                             "cache_state": "n/a",
                         }
                         if tags and policy.extra:
@@ -325,32 +299,82 @@ def signal(
         def invoke(*args: Any, **kwargs: Any):
             if not runtime.signals_enabled:
                 return fn(*args, **kwargs)
-            call = begin(args, kwargs)
+            policy = get_capture_policy()
+            try:
+                manager = get_manager()
+                # The configuration snapshot belongs to this invocation.
+                config = manager.config
+            except Exception as exc:
+                _signal_warning("setup", signal_label, exc)
+                return fn(*args, **kwargs)
+            if not config.enabled:
+                return fn(*args, **kwargs)
+
+            # Ordinary synchronous calls need just the counter and context frame.
+            call = None
+            slow_ms = config.slow_signal_ms
+            if (
+                config.profiling is False
+                and config.args_summary is False
+                and type(slow_ms) in (int, float)
+                and slow_ms == 0
+                and policy.extra
+                and extra_factory is None
+            ):
+                try:
+                    manager.record_call()
+                except Exception as exc:
+                    _signal_warning("record_call", signal_label, exc)
+                module = _resolve_owner_module(fn, args) if may_be_method and args else fn_module
+                frame = None
+                try:
+                    frame = push_frame(fn_name, module, tags=tags)
+                except Exception as exc:
+                    _signal_warning("push_frame", signal_label, exc)
+            else:
+                call = prepare_call(manager, config, policy, args, kwargs)
+
             try:
                 return fn(*args, **kwargs)
             except Exception as exc:
-                if call is not None:
-                    on_failure(call, args, kwargs, exc)
+                if call is None:
+                    # Expand the call state only when an exception needs it.
+                    call = (manager, config, policy, frame, module, None, False, False, None)
+                on_failure(call, args, kwargs, exc)
                 raise
             finally:
                 if call is not None:
                     finish(call)
+                elif frame is not None:
+                    try:
+                        pop_frame()
+                    except Exception as exc:
+                        _signal_warning("pop_frame", signal_label, exc)
 
         if iscoroutinefunction(fn):
 
             @wraps(fn)
             async def async_wrapper(*args: Any, **kwargs: Any):
                 with invoke_scope():
-                    call = begin(args, kwargs)
+                    if not runtime.signals_enabled:
+                        return await fn(*args, **kwargs)
+                    policy = get_capture_policy()
+                    try:
+                        manager = get_manager()
+                        config = manager.config
+                    except Exception as exc:
+                        _signal_warning("setup", signal_label, exc)
+                        return await fn(*args, **kwargs)
+                    if not config.enabled:
+                        return await fn(*args, **kwargs)
+                    call = prepare_call(manager, config, policy, args, kwargs)
                     try:
                         return await fn(*args, **kwargs)
                     except Exception as exc:
-                        if call is not None:
-                            on_failure(call, args, kwargs, exc)
+                        on_failure(call, args, kwargs, exc)
                         raise
                     finally:
-                        if call is not None:
-                            finish(call)
+                        finish(call)
 
             return async_wrapper
 
