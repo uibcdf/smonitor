@@ -38,6 +38,11 @@ print(report["timings"])
 print(report["timings_by_module"])
 ```
 
+`count` and `max_ms` summarize all recorded durations for each function or span.
+Percentiles use its latest 1,024 recorded durations, and `sample_count` tells
+you how many were used. The sample rate controls which calls contribute a
+duration. See [reading timing summaries](../developer/profiling.md#reading-timing-summaries).
+
 ## 3. Add manual spans for critical blocks
 
 ```python
@@ -58,6 +63,9 @@ from smonitor.profiling import export_timeline
 export_timeline("timeline.json", format="json")
 export_timeline("timeline.csv", format="csv")
 ```
+
+The timeline retains the newest `profiling_buffer_size` entries. Reducing the
+size trims the timeline immediately. Setting it to zero clears the timeline.
 
 ## 5. Optional hardware hooks (GPU/accelerators)
 

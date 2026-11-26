@@ -16,6 +16,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Reduce the overhead of synchronous `@signal` calls when profiling, slow-call
   detection, and argument summaries are off and no custom extras are needed.
   Nested calls still record counts and diagnostic context.
+- Calculate timing percentiles from the latest 1,024 recorded durations per
+  function or span. Reports expose the sample count alongside the total count
+  and maximum across all recorded durations.
 
 ### Fixed
 

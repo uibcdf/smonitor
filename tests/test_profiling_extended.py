@@ -1,3 +1,5 @@
+import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -49,6 +51,8 @@ def test_export_timeline_json_and_csv(tmp_path: Path):
     assert json_path.exists()
     assert csv_path.exists()
     assert "duration_ms" in json_path.read_text(encoding="utf-8")
+    (entry,) = json.loads(json_path.read_text(encoding="utf-8"))
+    assert datetime.fromisoformat(entry["timestamp"]).tzinfo == timezone.utc
 
 
 def test_export_timeline_csv_empty_does_not_create_file(tmp_path: Path):
@@ -130,6 +134,43 @@ def test_manager_config_path_applies_the_timeline_limit(tmp_path):
     manager.configure(config_path=config, handlers=[])
 
     assert [entry["duration_ms"] for entry in smonitor.report()["timeline"]] == [2.0]
+
+
+def test_timing_percentiles_use_recent_samples_and_totals_cover_the_session():
+    manager = smonitor.configure(handlers=[], profiling_buffer_size=0)
+    manager.record_timing("pkg.work", 9000.0)
+    for duration in range(1, 2051):
+        manager.record_timing("pkg.work", float(duration))
+    manager.record_timing("pkg.other", 1.0, span=True)
+    manager.record_timing("pkg.other", 3.0, span=True)
+
+    report = smonitor.report()
+    assert report["timeline"] == []
+    assert report["timings"]["pkg.work"] == {
+        "count": 2051,
+        "sample_count": 1024,
+        "p50_ms": 1538.0,
+        "p95_ms": 1998.0,
+        "max_ms": 9000.0,
+    }
+    assert report["timings"]["pkg.other"] == {
+        "count": 2,
+        "sample_count": 2,
+        "p50_ms": 1.0,
+        "p95_ms": 1.0,
+        "max_ms": 3.0,
+    }
+    assert report["timings_by_module"]["pkg"] == {
+        "count": 2053,
+        "sample_count": 1026,
+        "p50_ms": 1538.0,
+        "p95_ms": 1998.0,
+        "max_ms": 9000.0,
+    }
+    assert report["most_expensive_entries"][0] == {
+        "key": "pkg.work",
+        **report["timings"]["pkg.work"],
+    }
 
 
 def test_slow_signal_event_is_emitted_when_threshold_is_crossed():

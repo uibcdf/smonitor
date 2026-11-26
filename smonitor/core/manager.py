@@ -7,6 +7,7 @@ import inspect
 import re
 import threading
 import warnings
+from array import array
 from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -205,6 +206,27 @@ class ManagerConfig:
         object.__setattr__(self, "silence", tuple(self.silence))
 
 
+_TIMING_SAMPLE_LIMIT = 1024
+
+
+@dataclass(slots=True)
+class _TimingSeries:
+    """Session totals and a recent window for one timing key."""
+
+    samples: array
+    max_ms: float
+    count: int = 1
+
+    def append(self, duration_ms: float) -> None:
+        if self.count < _TIMING_SAMPLE_LIMIT:
+            self.samples.append(duration_ms)
+        else:
+            self.samples[self.count % _TIMING_SAMPLE_LIMIT] = duration_ms
+        self.count += 1
+        if duration_ms > self.max_ms:
+            self.max_ms = duration_ms
+
+
 class Manager:
     def __init__(self) -> None:
         self._config = ManagerConfig()
@@ -223,7 +245,7 @@ class Manager:
         }
         self._handler_errors: Dict[str, int] = {}
         self._profiling_lock = threading.RLock()
-        self._timings: Dict[str, List[float]] = {}
+        self._timings: Dict[str, _TimingSeries] = {}
         self._timeline: deque[Dict[str, Any]] = deque()
         self._event_buffer: List[Dict[str, Any]] = []
         self._runtime_warnings: List[str] = []
@@ -489,14 +511,18 @@ class Manager:
             meta = capture_facts()
             tags = None
         with self._profiling_lock:
-            self._timings.setdefault(key, []).append(duration_ms)
+            series = self._timings.get(key)
+            if series is None:
+                self._timings[key] = _TimingSeries(array("d", [duration_ms]), duration_ms)
+            else:
+                series.append(duration_ms)
             size = self._config.profiling_buffer_size
             if size <= 0:
                 return
             entry = {
                 "key": key,
                 "duration_ms": duration_ms,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(timezone.utc),
             }
             if span:
                 entry["span"] = True
@@ -1131,18 +1157,17 @@ class Manager:
     def report(self) -> Dict[str, Any]:
         timings_summary = {}
         with self._profiling_lock:
-            for key, values in self._timings.items():
-                if not values:
-                    continue
-                values_sorted = sorted(values)
+            for key, series in self._timings.items():
+                values_sorted = sorted(series.samples)
                 n = len(values_sorted)
                 p50 = values_sorted[int(0.5 * (n - 1))]
                 p95 = values_sorted[int(0.95 * (n - 1))]
                 timings_summary[key] = {
-                    "count": n,
+                    "count": series.count,
+                    "sample_count": n,
                     "p50_ms": p50,
                     "p95_ms": p95,
-                    "max_ms": max(values_sorted),
+                    "max_ms": series.max_ms,
                 }
             timeline = list(self._timeline)
         # Aggregate by module prefix
@@ -1151,9 +1176,10 @@ class Manager:
             module = key.rsplit(".", 1)[0] if "." in key else key
             mod = timings_by_module.setdefault(
                 module,
-                {"count": 0, "p50_ms": 0.0, "p95_ms": 0.0, "max_ms": 0.0},
+                {"count": 0, "sample_count": 0, "p50_ms": 0.0, "p95_ms": 0.0, "max_ms": 0.0},
             )
             mod["count"] += summary["count"]
+            mod["sample_count"] += summary["sample_count"]
             mod["p50_ms"] = max(mod["p50_ms"], summary["p50_ms"])
             mod["p95_ms"] = max(mod["p95_ms"], summary["p95_ms"])
             mod["max_ms"] = max(mod["max_ms"], summary["max_ms"])
@@ -1293,7 +1319,9 @@ class Manager:
             "timings": timings_summary,
             "timings_by_module": timings_by_module,
             "timings_by_tag": timings_by_tag,
-            "timeline": timeline,
+            "timeline": [
+                {**entry, "timestamp": entry["timestamp"].isoformat()} for entry in timeline
+            ],
             "profiling_meta": profiling_meta,
             "peak_memory": None,
             "events_buffered": len(self._event_buffer),

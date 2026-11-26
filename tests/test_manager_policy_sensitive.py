@@ -284,9 +284,9 @@ def test_manager_emit_with_non_matching_silence_and_valid_dev_schema(monkeypatch
     assert out["source"] == "pkg.mod"
 
 
-def test_manager_report_skips_empty_timing_lists():
+def test_manager_report_starts_with_empty_timings():
     manager = get_manager()
     manager.configure(handlers=[])
-    manager._timings = {"empty.key": []}
     rep = manager.report()
     assert rep["timings"] == {}
+    assert rep["timings_by_module"] == {}
