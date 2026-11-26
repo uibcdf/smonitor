@@ -81,6 +81,9 @@ Common toggles during development:
 
 ## Practical advice
 
+The Python logging bridge checks global enablement, the configured level and
+source silences before formatting log messages.
+
 - Keep `_smonitor.py` defaults conservative (`user` profile).
 - Use runtime overrides in tests and CI (`dev` or `qa`).
 - Use `strict_signals` in QA to catch catalog-contract drift early.

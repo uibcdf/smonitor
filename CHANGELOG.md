@@ -35,6 +35,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   policy restricts caller context or extra fields.
 - Export profiling timelines directly from retained entries. Timing summaries
   and hardware hooks run when building a full report.
+- Apply enablement, level and source silence checks before formatting Python
+  log records.
 
 ## [0.22.1] - 2026-11-04
 

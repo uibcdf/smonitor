@@ -168,6 +168,14 @@ def _level_value(level: str) -> int:
     return _LEVEL_ORDER.get(str(level).upper(), _LEVEL_ORDER["INFO"])
 
 
+def _is_silenced_source(source: Optional[str], prefixes: Iterable[str]) -> bool:
+    if source:
+        for prefix in prefixes:
+            if source == prefix or source.startswith(prefix + "."):
+                return True
+    return False
+
+
 def _top_items(mapping: Dict[str, int], limit: int = 5) -> List[Dict[str, Any]]:
     ordered = sorted(mapping.items(), key=lambda item: (-item[1], item[0]))
     return [{"key": key, "count": count} for key, count in ordered[:limit]]
@@ -1004,11 +1012,8 @@ class Manager:
                 ),
             }
 
-        # Filter out silenced sources
-        if source and self._config.silence:
-            for s in self._config.silence:
-                if source == s or source.startswith(s + "."):
-                    return {}
+        if self._config.silence and _is_silenced_source(source, self._config.silence):
+            return {}
 
         message, hint, code_meta = self._resolve_message_and_hint(message, code, extra_data)
 

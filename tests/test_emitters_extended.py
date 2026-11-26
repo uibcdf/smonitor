@@ -1,9 +1,56 @@
 import logging
+from contextlib import nullcontext
+
+import pytest
 
 import smonitor
 from smonitor.core.manager import get_manager
 from smonitor.emitters import exceptions as ex_emit
 from smonitor.emitters import logging as log_emit
+
+
+@pytest.mark.parametrize(
+    ("options", "source", "level", "scope"),
+    [
+        ({"enabled": False}, "client.work", "WARNING", None),
+        ({"level": "WARNING"}, "client.work", "INFO", None),
+        ({"level": "WARNING"}, "client.work", "CUSTOM", None),
+        ({"silence": ["client"]}, "client.work", "WARNING", None),
+        (
+            {"silence": ["a" * 256]},
+            "a" * 257,
+            "WARNING",
+            smonitor.CapturePolicy(extra=False),
+        ),
+    ],
+)
+def test_logging_handler_skips_formatting_for_suppressed_records(options, source, level, scope):
+    class Payload:
+        calls = 0
+
+        def __str__(self):
+            self.calls += 1
+            return "payload"
+
+    payload = Payload()
+    settings = {"enabled": True, "level": "WARNING", **options}
+    manager = smonitor.configure(handlers=[], event_buffer_size=10, **settings)
+    handler = log_emit.SmonitorLoggingHandler()
+    record = logging.LogRecord(source, logging.WARNING, __file__, 1, "%s", (payload,), None)
+    record.levelname = level
+
+    with nullcontext() if scope is None else smonitor.diagnostic_scope(scope):
+        handler.emit(record)
+    rejected = manager.recent_events()
+    formatting_calls = payload.calls
+
+    manager.configure(enabled=True, level="DEBUG", silence=[], handlers=[])
+    handler.emit(record)
+
+    assert formatting_calls == 0
+    assert rejected == []
+    assert payload.calls == 1
+    assert manager.recent_events()[-1]["message"] == "payload"
 
 
 def test_logging_handler_ignores_smonitor_tagged_records():
@@ -22,6 +69,15 @@ def test_logging_handler_ignores_smonitor_tagged_records():
     setattr(record, "smonitor", True)
     log_emit.SmonitorLoggingHandler().emit(record)
     assert manager.report()["warnings_total"] == start
+
+
+def test_logging_handler_preserves_scoped_level_validation():
+    smonitor.configure(enabled=True, level="WARNING", handlers=[])
+    record = logging.LogRecord("client.work", logging.INFO, __file__, 1, "payload", (), None)
+    record.levelname = "x" * 33
+
+    with smonitor.diagnostic_scope(), pytest.raises(smonitor.CapturePolicyError):
+        log_emit.SmonitorLoggingHandler().emit(record)
 
 
 def test_logging_handler_fallback_when_getmessage_breaks():
