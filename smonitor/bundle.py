@@ -21,6 +21,20 @@ _IDENTITY_BUNDLE_MAX_CODES = 128
 _IDENTITY_CODE = re.compile(r"[A-Z][A-Z0-9-]{0,63}\Z")
 _IDENTITY_FINGERPRINT = re.compile(r"[0-9a-f]{16}\Z")
 _IDENTITY_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
+_HUMAN_SUMMARY_EXTRA_FIELDS = {"hint", "next_step", "recommended_action"}
+# These summaries also project some event fields outside the event's `extra`.
+_REPORT_SUMMARY_BASE_FIELDS = {
+    "coalesced_warnings": {
+        "code",
+        "source",
+        "message",
+        "last_message",
+        "suppressed_count",
+        "total_occurrences",
+    },
+    "slow_signals_recent": {"source", "timestamp"},
+    "duplicate_summaries": None,
+}
 _IDENTITY_OMISSIONS = (
     "smonitor_version",
     "python",
@@ -54,15 +68,19 @@ def _parse_since(since: Optional[str]) -> Optional[datetime]:
         return None
 
 
-def _redact_path(data: Dict[str, Any], path: str) -> None:
+def _redact_path(data: Dict[str, Any], path: str, *, replacement: str | None = "***") -> None:
     parts = path.split(".")
-    current: Any = data
+    current = data
     for part in parts[:-1]:
-        if not isinstance(current, dict):
+        child = current.get(part)
+        if not isinstance(child, dict):
             return
-        current = current.get(part)
-    if isinstance(current, dict) and parts[-1] in current:
-        current[parts[-1]] = "***"
+        # Own each dictionary on the changed path before writing into it.
+        child = dict(child)
+        current[part] = child
+        current = child
+    if parts[-1] in current:
+        current[parts[-1]] = replacement
 
 
 def _sanitize_event(
@@ -70,16 +88,66 @@ def _sanitize_event(
     *,
     drop_extra: bool,
     drop_context: bool,
-    redact_fields: Iterable[str],
+    redact_fields: tuple[str, ...],
 ) -> Dict[str, Any]:
     sanitized = dict(event)
     if drop_extra:
         sanitized.pop("extra", None)
     if drop_context:
         sanitized.pop("context", None)
+    if drop_extra or "extra" in redact_fields:
+        for field in _HUMAN_SUMMARY_EXTRA_FIELDS:
+            _redact_path(sanitized, f"human_summary.{field}", replacement=None)
     for field in redact_fields:
         _redact_path(sanitized, field)
+        if field in {"level", "code", "message", "source"}:
+            _redact_path(sanitized, f"human_summary.{field}")
+        elif field.startswith("extra."):
+            summary_field = field.removeprefix("extra.")
+            if summary_field.split(".", 1)[0] in _HUMAN_SUMMARY_EXTRA_FIELDS:
+                _redact_path(sanitized, f"human_summary.{summary_field}")
     return sanitized
+
+
+def _sanitize_report(
+    report: Dict[str, Any],
+    *,
+    drop_extra: bool,
+    drop_context: bool,
+    redact_fields: tuple[str, ...],
+) -> None:
+    for key in ("blocking_incidents", "actionable_incidents"):
+        report[key] = [
+            _sanitize_event(
+                event,
+                drop_extra=drop_extra,
+                drop_context=drop_context,
+                redact_fields=redact_fields,
+            )
+            for event in report[key]
+        ]
+
+    omit_extra = drop_extra or "extra" in redact_fields
+    if omit_extra or any(
+        field == "extra.resource" or field.startswith("extra.resource.") for field in redact_fields
+    ):
+        # The resource itself would still be visible as a key or ranking label.
+        report["events_by_resource"] = {}
+        report["most_noisy_resources"] = []
+
+    for key, base_fields in _REPORT_SUMMARY_BASE_FIELDS.items():
+        rows = []
+        for summary in report[key]:
+            row = dict(summary)
+            if omit_extra and base_fields is not None:
+                row = {field: value for field, value in row.items() if field in base_fields}
+            for field in redact_fields:
+                projected_field = field.removeprefix("extra.")
+                _redact_path(row, projected_field)
+                if projected_field == "message":
+                    _redact_path(row, "last_message")
+            rows.append(row)
+        report[key] = rows
 
 
 def _load_bundle(path: str | Path) -> Dict[str, Any]:
@@ -181,7 +249,11 @@ def collect_bundle(
     cfg = asdict(manager.config)
     report = manager.report()
     since_dt = _parse_since(since)
-    redact_fields = redact_fields or []
+    fields = tuple(redact_fields or ())
+    if drop_extra or drop_context or fields:
+        _sanitize_report(
+            report, drop_extra=drop_extra, drop_context=drop_context, redact_fields=fields
+        )
     events = manager.recent_events(max_events) if include_events else []
     if since_dt:
         filtered = []
@@ -200,7 +272,7 @@ def collect_bundle(
                 event,
                 drop_extra=drop_extra,
                 drop_context=drop_context,
-                redact_fields=redact_fields,
+                redact_fields=fields,
             )
             for event in events
         ]
@@ -258,7 +330,7 @@ def collect_bundle(
         "redactions": {
             "drop_extra": drop_extra,
             "drop_context": drop_context,
-            "redact_fields": list(redact_fields),
+            "redact_fields": list(fields),
             "since": since,
         },
     }
@@ -357,46 +429,28 @@ def write_bundle(
     append_events: bool = False,
 ) -> Path:
     path = Path(path)
-    if path.suffix in {".json", ".jsonl"}:
-        if path.exists() and not force:
-            raise FileExistsError(f"{path} already exists")
-        bundle = collect_bundle(
-            project_config=project_config,
-            include_events=include_events,
-            max_events=max_events,
-            since=since,
-            drop_extra=drop_extra,
-            drop_context=drop_context,
-            redact_fields=redact_fields,
-        )
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(bundle, ensure_ascii=False, indent=2), encoding="utf-8")
-        return path
-
     if path.exists() and not force:
         raise FileExistsError(f"{path} already exists")
-    path.mkdir(parents=True, exist_ok=True)
     bundle = collect_bundle(
         project_config=project_config,
-        include_events=False,
+        include_events=include_events,
         max_events=max_events,
         since=since,
         drop_extra=drop_extra,
         drop_context=drop_context,
         redact_fields=redact_fields,
     )
+    if path.suffix in {".json", ".jsonl"}:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(bundle, ensure_ascii=False, indent=2), encoding="utf-8")
+        return path
+
+    path.mkdir(parents=True, exist_ok=True)
+    events = bundle["events"]
+    bundle["events"] = []
     bundle_path = path / "bundle.json"
     bundle_path.write_text(json.dumps(bundle, ensure_ascii=False, indent=2), encoding="utf-8")
     if include_events:
-        events = collect_bundle(
-            project_config=project_config,
-            include_events=True,
-            max_events=max_events,
-            since=since,
-            drop_extra=drop_extra,
-            drop_context=drop_context,
-            redact_fields=redact_fields,
-        )["events"]
         events_path = path / "events.jsonl"
         mode = "a" if append_events else "w"
         with events_path.open(mode, encoding="utf-8") as fh:

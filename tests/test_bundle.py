@@ -1,5 +1,8 @@
 import json
+from copy import deepcopy
 from pathlib import Path
+
+import pytest
 
 import smonitor
 from smonitor.bundle import export_bundle
@@ -93,3 +96,81 @@ def test_bundle_redaction_nested_extra_path(tmp_path: Path):
     event = data["events"][-1]
     assert event["extra"]["session"]["user"] == "***"
     assert event["extra"]["library"] == "demo"
+
+
+@pytest.mark.parametrize("include_events", [True, False])
+def test_bundle_omits_event_fields_from_incident_projections(include_events):
+    manager = smonitor.configure(
+        profile="user", level="WARNING", handlers=[], event_buffer_size=5, enabled=True
+    )
+
+    @smonitor.signal(extra_factory=lambda *_: {"frame_label": "synthetic-frame-value"})
+    def emit_incident():
+        manager.emit(
+            "ERROR",
+            "A controlled incident",
+            code="DEMO-E001",
+            extra={
+                "resource": "synthetic-resource-value",
+                "recommended_action": "synthetic-action-value",
+            },
+        )
+
+    emit_incident()
+    original = deepcopy(manager.recent_events())
+    assert original[0]["context"]["frames"][0]["extra"]["frame_label"] == "synthetic-frame-value"
+
+    bundle = smonitor.collect_bundle(
+        drop_extra=True, drop_context=True, include_events=include_events
+    )
+
+    for summary in (bundle["report"], bundle["triage"]):
+        for key in ("blocking_incidents", "actionable_incidents"):
+            (incident,) = summary[key]
+            assert incident["code"] == "DEMO-E001"
+            assert "extra" not in incident and "context" not in incident
+            assert incident["human_summary"]["recommended_action"] is None
+    serialized = json.dumps(bundle)
+    for marker in ("synthetic-frame-value", "synthetic-resource-value", "synthetic-action-value"):
+        assert marker not in serialized
+    assert manager.recent_events() == original
+
+
+@pytest.mark.parametrize("destination", ["support.json", "support"])
+def test_bundle_redaction_is_consistent_and_leaves_retained_events_intact(tmp_path, destination):
+    manager = smonitor.configure(
+        profile="user", level="WARNING", handlers=[], event_buffer_size=5, enabled=True
+    )
+    manager.emit(
+        "ERROR",
+        "A controlled incident",
+        code="DEMO-E001",
+        extra={
+            "session": {"user": "synthetic-user-value"},
+            "recommended_action": "synthetic-action-value",
+        },
+    )
+    original = deepcopy(manager.recent_events())
+    fields = ["extra.session.user", "extra.recommended_action"]
+
+    path = export_bundle(tmp_path / destination, redact_fields=iter(fields))
+
+    if path.is_dir():
+        bundle = json.loads((path / "bundle.json").read_text(encoding="utf-8"))
+        events = [
+            json.loads(line)
+            for line in (path / "events.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+    else:
+        bundle = json.loads(path.read_text(encoding="utf-8"))
+        events = bundle["events"]
+    assert bundle["redactions"]["redact_fields"] == fields
+    copies = [
+        *events,
+        *bundle["report"]["blocking_incidents"],
+        *bundle["triage"]["actionable_incidents"],
+    ]
+    assert all(event["extra"]["session"]["user"] == "***" for event in copies)
+    assert all(event["human_summary"]["recommended_action"] == "***" for event in copies)
+    assert manager.recent_events() == original
+    assert smonitor.collect_bundle()["events"] == original

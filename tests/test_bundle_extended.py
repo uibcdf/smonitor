@@ -186,6 +186,22 @@ def test_collect_bundle_exposes_coalesced_warning_summary(tmp_path: Path):
     assert summary["caller"] == "pkg.mod.fn"
     assert summary["suppressed_count"] == 1
 
+    redacted = collect_bundle(redact_fields=["extra.resource"])
+    for section in (redacted["report"], redacted["triage"]):
+        assert section["events_by_resource"] == {}
+        assert section["most_noisy_resources"] == []
+        summary = section["coalesced_warnings"][-1]
+        assert summary["resource"] == "***"
+        assert summary["caller"] == "pkg.mod.fn"
+    assert "181l" not in json.dumps(redacted)
+
+    omitted = collect_bundle(drop_extra=True)
+    for section in (omitted["report"], omitted["triage"]):
+        summary = section["coalesced_warnings"][-1]
+        assert "resource" not in summary and "caller" not in summary
+        assert summary["suppressed_count"] == 1
+    assert collect_bundle()["triage"]["coalesced_warnings"][-1]["resource"] == "181l"
+
 
 def test_collect_bundle_flushes_pending_coalesced_warning_summary_event(tmp_path: Path):
     (tmp_path / "_smonitor.py").write_text("SMONITOR = {}\n")

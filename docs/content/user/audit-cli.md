@@ -34,6 +34,12 @@ Compare two bundle snapshots:
 smonitor compare current_bundle.json previous_bundle.json --format markdown
 ```
 
+Use `--config-path` to select a project when running `--validate-config`,
+`--check`, `--report`, or `export` from another directory. SMonitor reads the
+selected configuration once per invocation and includes it in `project_config`
+when exporting. Environment variables and explicit CLI options still override
+project settings in the effective configuration.
+
 ## When to use CLI in your workflow
 
 Use CLI checks in:
