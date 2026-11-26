@@ -4,6 +4,7 @@ import json
 import platform
 import re
 import sys
+from collections import Counter
 from copy import deepcopy
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -13,9 +14,20 @@ from typing import Any, Dict, Iterable, Optional
 
 import smonitor
 from smonitor._diagnostics import CODES as INTERNAL_CODES
+from smonitor._diagnostics import BundleComparisonError
 from smonitor.config import load_project_config
 from smonitor.core.manager import get_manager
 
+_IDENTITY_BUNDLE_SCHEMA_PREFIX = "smonitor.identity-bundle"
+_IDENTITY_BUNDLE_SCHEMA = f"{_IDENTITY_BUNDLE_SCHEMA_PREFIX}@1"
+_IDENTITY_COMPARISON_SCHEMA = "smonitor.identity-bundle-comparison@1"
+_IDENTITY_COVERAGE_COUNTS = (
+    "retained_events",
+    "selected_events",
+    "limit",
+    "omitted_before_selection",
+    "codes_omitted",
+)
 _IDENTITY_BUNDLE_MAX_EVENTS = 100
 _IDENTITY_BUNDLE_MAX_CODES = 128
 _IDENTITY_CODE = re.compile(r"[A-Z][A-Z0-9-]{0,63}\Z")
@@ -83,7 +95,10 @@ def _sanitize_event(
 
 
 def _load_bundle(path: str | Path) -> Dict[str, Any]:
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    bundle = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(bundle, dict):
+        raise BundleComparisonError()
+    return bundle
 
 
 def _counter_delta(current: Dict[str, int], previous: Dict[str, int]) -> Dict[str, Dict[str, int]]:
@@ -96,29 +111,105 @@ def _counter_delta(current: Dict[str, int], previous: Dict[str, int]) -> Dict[st
     return delta
 
 
-def compare_bundles(current_path: str | Path, previous_path: str | Path) -> Dict[str, Any]:
-    current = _load_bundle(current_path)
-    previous = _load_bundle(previous_path)
-
-    current_triage = current.get("triage", {}) or {}
-    previous_triage = previous.get("triage", {}) or {}
-
-    current_fp = current_triage.get("events_by_fingerprint", {}) or {}
-    previous_fp = previous_triage.get("events_by_fingerprint", {}) or {}
-    current_codes = current_triage.get("events_by_code", {}) or {}
-    previous_codes = previous_triage.get("events_by_code", {}) or {}
-
+def _identity_deltas(current_fp, previous_fp, current_codes, previous_codes):
     current_fp_keys = set(current_fp)
     previous_fp_keys = set(previous_fp)
-
     return {
-        "current_bundle": str(current_path),
-        "previous_bundle": str(previous_path),
         "new_fingerprints": sorted(current_fp_keys - previous_fp_keys),
         "disappeared_fingerprints": sorted(previous_fp_keys - current_fp_keys),
         "recurrent_fingerprints": sorted(current_fp_keys & previous_fp_keys),
         "fingerprint_delta": _counter_delta(current_fp, previous_fp),
         "code_delta": _counter_delta(current_codes, previous_codes),
+    }
+
+
+def _identity_observations(bundle):
+    events = bundle.get("events")
+    coverage = bundle.get("coverage")
+    if not isinstance(events, list) or not isinstance(coverage, dict):
+        raise BundleComparisonError()
+
+    counts = {key: coverage.get(key) for key in _IDENTITY_COVERAGE_COUNTS}
+    if any(type(value) is not int or value < 0 for value in counts.values()):
+        raise BundleComparisonError()
+    retained, selected, limit = (
+        counts["retained_events"],
+        counts["selected_events"],
+        counts["limit"],
+    )
+    if (
+        limit > _IDENTITY_BUNDLE_MAX_EVENTS
+        or selected != len(events)
+        or selected != min(retained, limit)
+        or counts["omitted_before_selection"] != retained - selected
+        or coverage.get("history_complete") is not False
+        or coverage.get("pending_summaries_flushed") is not False
+    ):
+        raise BundleComparisonError()
+
+    fingerprints: Counter[str] = Counter()
+    codes: Counter[str] = Counter()
+    for event in events:
+        if not isinstance(event, dict) or not {"level", "fingerprint", "code"} <= event.keys():
+            raise BundleComparisonError()
+        level = event["level"]
+        if level is not None and (type(level) is not str or level not in _IDENTITY_LEVELS):
+            raise BundleComparisonError()
+        for key, pattern, tally in (
+            ("fingerprint", _IDENTITY_FINGERPRINT, fingerprints),
+            ("code", _IDENTITY_CODE, codes),
+        ):
+            value = event[key]
+            if value is None:
+                continue
+            if type(value) is not str or pattern.fullmatch(value) is None:
+                raise BundleComparisonError()
+            tally[value] += 1
+
+    if counts["codes_omitted"] != selected - sum(codes.values()):
+        raise BundleComparisonError()
+    return (
+        {
+            **counts,
+            "fingerprints_omitted": selected - sum(fingerprints.values()),
+            "history_complete": False,
+            "pending_summaries_flushed": False,
+        },
+        fingerprints,
+        codes,
+    )
+
+
+def compare_bundles(current_path: str | Path, previous_path: str | Path) -> Dict[str, Any]:
+    """Compare triage summaries or selected identities from two support bundles."""
+    current = _load_bundle(current_path)
+    previous = _load_bundle(previous_path)
+    schemas = (current.get("schema"), previous.get("schema"))
+    if any(
+        isinstance(schema, str) and schema.startswith(_IDENTITY_BUNDLE_SCHEMA_PREFIX)
+        for schema in schemas
+    ):
+        if schemas != (_IDENTITY_BUNDLE_SCHEMA, _IDENTITY_BUNDLE_SCHEMA):
+            raise BundleComparisonError()
+        current_coverage, current_fp, current_codes = _identity_observations(current)
+        previous_coverage, previous_fp, previous_codes = _identity_observations(previous)
+        return {
+            "schema": _IDENTITY_COMPARISON_SCHEMA,
+            "coverage": {"previous": previous_coverage, "current": current_coverage},
+            **_identity_deltas(current_fp, previous_fp, current_codes, previous_codes),
+        }
+
+    current_triage = current.get("triage", {}) or {}
+    previous_triage = previous.get("triage", {}) or {}
+    return {
+        "current_bundle": str(current_path),
+        "previous_bundle": str(previous_path),
+        **_identity_deltas(
+            current_triage.get("events_by_fingerprint", {}) or {},
+            previous_triage.get("events_by_fingerprint", {}) or {},
+            current_triage.get("events_by_code", {}) or {},
+            previous_triage.get("events_by_code", {}) or {},
+        ),
         "slow_signal_delta": {
             "before": len(previous_triage.get("slow_signals_recent", []) or []),
             "after": len(current_triage.get("slow_signals_recent", []) or []),
@@ -128,7 +219,46 @@ def compare_bundles(current_path: str | Path, previous_path: str | Path) -> Dict
     }
 
 
+def _format_identity_comparison_markdown(diff):
+    lines = [
+        "# SMonitor Identity Bundle Comparison",
+        "",
+        "Counts describe the selected retained events in each capture.",
+        "Earlier filtering and pending summaries can limit coverage.",
+        "",
+        "## Coverage",
+        "",
+        "| Capture | Selected | Retained | Limit | Unselected | Codes omitted | Fingerprints omitted |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for capture in ("previous", "current"):
+        coverage = diff["coverage"][capture]
+        lines.append(
+            f"| {capture} | {coverage['selected_events']} | {coverage['retained_events']} | "
+            f"{coverage['limit']} | {coverage['omitted_before_selection']} | "
+            f"{coverage['codes_omitted']} | {coverage['fingerprints_omitted']} |"
+        )
+    for heading, key in (
+        ("Observed codes", "code_delta"),
+        ("Observed fingerprints", "fingerprint_delta"),
+    ):
+        lines.extend(["", f"## {heading}", ""])
+        rows = diff[key]
+        if not rows:
+            lines.append("None observed.")
+            continue
+        lines.extend(["| Identity | Previous | Current | Change |", "| --- | ---: | ---: | ---: |"])
+        lines.extend(
+            f"| `{identity}` | {row['before']} | {row['after']} | {row['delta']:+d} |"
+            for identity, row in rows.items()
+        )
+    return "\n".join(lines)
+
+
 def format_bundle_comparison_markdown(diff: Dict[str, Any]) -> str:
+    if diff.get("schema") == _IDENTITY_COMPARISON_SCHEMA:
+        return _format_identity_comparison_markdown(diff)
+
     lines = [
         "# SMonitor Bundle Comparison",
         "",
@@ -309,7 +439,7 @@ def collect_identity_bundle(
         )
 
     return {
-        "schema": "smonitor.identity-bundle@1",
+        "schema": _IDENTITY_BUNDLE_SCHEMA,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "producer": "smonitor",
         "coverage": {

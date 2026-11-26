@@ -94,6 +94,26 @@ support correlation and should not be treated as a secrecy guarantee.
 The default `collect_bundle()` and `export_bundle()` remain the rich support
 artifacts and keep their existing export behavior and redaction options.
 
+### Compare two identity captures
+
+Pass the current and previous `smonitor.identity-bundle@1` files to the
+existing comparison command.
+
+```bash
+smonitor compare after-identities.json before-identities.json --format markdown
+```
+
+The JSON result uses `smonitor.identity-bundle-comparison@1`. It reports code
+and fingerprint counts for each capture, their deltas, and each capture's
+coverage. Coverage includes retained and selected event totals, the selection
+limit, omitted code and fingerprint counts, and the known limits on history.
+Both output formats limit their contents to validated identities and coverage.
+
+Compare captures made with the same selection and code approval settings where
+possible. A count of zero describes the selected observations. Filtering,
+retention, pending summaries, and code approval affect what reaches an export.
+Use the native attempt result as evidence of recovery.
+
 ## You are done when
 
 - `smonitor export` generates the expected files,
