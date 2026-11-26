@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- CLI validation, checks, reports, and exports use the same selected project
+  configuration throughout each invocation.
+- Bundle redaction and omission options cover incident summaries as well as
+  exported events. Nested redaction leaves retained events intact.
+
 ## [0.22.1] - 2026-11-04
 
 ### Fixed

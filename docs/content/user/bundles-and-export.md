@@ -1,6 +1,6 @@
 # Bundles and Export
 
-Local bundles are privacy-first exports that capture current SMonitor state and recent events.
+Local bundles capture current SMonitor state and recent events for troubleshooting.
 
 ## Export examples
 
@@ -24,9 +24,18 @@ Bundle comparisons focus on triage changes between runs:
 
 ## Privacy controls
 
-- `--drop-extra`
-- `--drop-context`
-- `--redact`
+- `--drop-extra` removes the event's `extra` payload. It also omits values
+  derived from that payload in action fields, resource rankings, coalesced
+  warnings, and recent slow signals.
+- `--drop-context` removes the event's `context` payload, including captured
+  call frames.
+- `--redact` replaces a dotted dictionary field such as `extra.session.user`
+  with `***`. It also covers copies in human and incident summaries and
+  corresponding fields in coalesced, duplicate, and slow-signal summaries.
+
+These controls apply to incidents in `report` and `triage` even with
+`--no-events`. Redacting `extra.resource` also removes resource labels from
+counts and rankings.
 
 ## Redaction policy examples
 
@@ -36,21 +45,26 @@ Minimal redaction (keep context, hide credentials):
 smonitor export --out smonitor_bundle --redact extra.password --redact extra.token
 ```
 
-Support-share export (hide local paths and usernames):
+Omit call frames and redact selected paths and usernames in `extra`.
 
 ```bash
 smonitor export \
   --out smonitor_bundle \
-  --redact context.cwd \
-  --redact context.user \
+  --drop-context \
+  --redact extra.session.user \
   --redact extra.local_path
 ```
 
-Strict export for external sharing:
+Omit both structured event payloads.
 
 ```bash
 smonitor export --out smonitor_bundle --drop-extra --drop-context
 ```
+
+Review rich bundles before sharing. Rendered messages, source names, command
+arguments, and project configuration can still contain local details. Use a
+fresh output path to keep previously exported rows out of a new bundle. For
+example, `--append-events` retains the previous rows in `events.jsonl`.
 
 ## Buffer requirement
 
@@ -68,7 +82,7 @@ collection time.
 ## Narrow identity bundle for strict consumers
 
 `collect_identity_bundle()` and `export_identity_bundle()` are opt-in,
-nonemitting alternatives when a consumer only needs bounded event identities:
+nonemitting options for sharing bounded event identities.
 
 ```python
 bundle = smonitor.collect_identity_bundle(

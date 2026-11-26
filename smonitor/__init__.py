@@ -77,14 +77,18 @@ __all__ = [
 
 
 def configure(**kwargs):
-    manager = get_manager()
     config_path: Optional[Path] = kwargs.pop("config_path", None)
+    project_cfg = load_project_config(config_path or Path.cwd())
+    return _configure_from_project_config(project_cfg, **kwargs)
+
+
+def _configure_from_project_config(project_cfg, **kwargs):
+    manager = get_manager()
     codes_override = kwargs.pop("codes", None)
     signals_override = kwargs.pop("signals", None)
     routes_override = kwargs.pop("routes", None)
     filters_override = kwargs.pop("filters", None)
     strict_config = kwargs.pop("strict_config", None)
-    project_cfg = load_project_config(config_path or Path.cwd())
     env_cfg = load_env_config()
     effective = build_effective_config(project_cfg, env_cfg)
     # `_smonitor.py` and the environment are data, not a call signature. A key

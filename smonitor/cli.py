@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 import smonitor
-from smonitor.bundle import compare_bundles, export_bundle, format_bundle_comparison_markdown
+from smonitor.bundle import compare_bundles, format_bundle_comparison_markdown, write_bundle
 from smonitor.config import load_project_config, validate_project_config
 
 
@@ -31,9 +31,9 @@ def _parse_args() -> argparse.Namespace:
         help="Redact dotted fields (e.g. extra.password)",
     )
     export_parser.add_argument("--force", action="store_true")
-    export_parser.add_argument("--config-path", default=None)
-    export_parser.add_argument("--profile", default=None)
-    export_parser.add_argument("--level", default=None)
+    export_parser.add_argument("--config-path", default=argparse.SUPPRESS)
+    export_parser.add_argument("--profile", default=argparse.SUPPRESS)
+    export_parser.add_argument("--level", default=argparse.SUPPRESS)
     compare_parser = subparsers.add_parser("compare", help="Compare two smonitor bundles")
     compare_parser.add_argument("current")
     compare_parser.add_argument("previous")
@@ -67,31 +67,6 @@ def _parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = _parse_args()
-    if args.command == "export":
-        base = Path(args.config_path) if args.config_path else Path.cwd()
-        cfg = load_project_config(base)
-        errors = validate_project_config(cfg)
-        if errors:
-            print("Invalid _smonitor.py:")
-            for err in errors:
-                print(f"- {err}")
-            return 2
-        smonitor.configure(profile=args.profile, level=args.level, handlers=[])
-        out_path = export_bundle(
-            args.out,
-            include_events=not args.no_events,
-            max_events=args.max_events,
-            since=args.since,
-            drop_extra=args.drop_extra,
-            drop_context=args.drop_context,
-            redact_fields=args.redact,
-            force=args.force,
-            append_events=args.append_events,
-            config_base=base,
-        )
-        print(str(out_path))
-        return 0
-
     if args.command == "compare":
         diff = compare_bundles(args.current, args.previous)
         if args.format == "markdown":
@@ -158,29 +133,42 @@ def main() -> int:
             return 2
 
     base = Path(args.config_path) if args.config_path else Path.cwd()
-    if args.validate_config:
-        cfg = load_project_config(base)
-        if not cfg:
-            print("No _smonitor.py found")
-            return 1
+    cfg = load_project_config(base)
+    exporting = args.command == "export"
+    if args.validate_config and not exporting and not cfg:
+        print("No _smonitor.py found")
+        return 1
+    if exporting or args.validate_config or args.check:
         errors = validate_project_config(cfg)
         if errors:
             print("Invalid _smonitor.py:")
             for err in errors:
                 print(f"- {err}")
             return 2
+    if exporting:
+        smonitor._configure_from_project_config(
+            cfg, profile=args.profile, level=args.level, handlers=[]
+        )
+        out_path = write_bundle(
+            Path(args.out),
+            project_config=cfg,
+            include_events=not args.no_events,
+            max_events=args.max_events,
+            since=args.since,
+            drop_extra=args.drop_extra,
+            drop_context=args.drop_context,
+            redact_fields=args.redact,
+            force=args.force,
+            append_events=args.append_events,
+        )
+        print(str(out_path))
+        return 0
+    if args.validate_config:
         print(json.dumps(cfg, indent=2, default=str))
         return 0
 
+    smonitor._configure_from_project_config(cfg, profile=args.profile, level=args.level)
     if args.check:
-        cfg = load_project_config(base)
-        errors = validate_project_config(cfg)
-        if errors:
-            print("Invalid _smonitor.py:")
-            for err in errors:
-                print(f"- {err}")
-            return 2
-        smonitor.configure(profile=args.profile, level=args.level)
         if args.check_event:
             event = json.loads(args.check_event)
             smonitor.emit(
@@ -202,7 +190,6 @@ def main() -> int:
         print("OK")
         return 0
 
-    smonitor.configure(profile=args.profile, level=args.level)
     if args.report:
         print(json.dumps(smonitor.report(), indent=2))
     return 0

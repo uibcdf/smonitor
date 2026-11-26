@@ -63,3 +63,23 @@ def select(items, query):
 - public API entrypoints;
 - data conversion boundaries;
 - optional backend selection paths.
+
+## Collective unit validation
+
+The collective test passes `1 picosecond` to an API that expects a length.
+PyUnitWizard provides the quantity and ArgDigest rejects it with
+`DigestValueError`. SMonitor's user console identifies the `distance` argument,
+shows the expected length dimension `[L]`, and renders the provider's hint.
+DepDigest supplies Pint installation guidance for environments that need it.
+
+The JSON handler records `ARG-ERR-VAL-001` with the attempt's correlation ID.
+Supplying `1 nanometer` succeeds and produces no new event with that code.
+The identity bundle carries the failure's code and fingerprint and excludes
+the synthetic marker attached to the original event.
+
+Run the test in the development environment with the sibling ArgDigest,
+DepDigest, and PyUnitWizard checkouts alongside SMonitor.
+
+```bash
+SMONITOR_REQUIRE_COLLECTIVE_E2E=1 pytest --receptor=llm tests/e2e/test_collective_error_path.py
+```
