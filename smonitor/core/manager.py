@@ -482,6 +482,13 @@ class Manager:
         to_form: Optional[str] = None,
         to_type: Optional[str] = None,
     ) -> None:
+        """Record a no-op conversion when caller and extra capture are permitted."""
+        if not self.enabled:
+            return
+        policy = get_capture_policy()
+        if not (policy.inherited_context and policy.extra):
+            return
+
         key = callsite or "unknown"
         self._redundant_conversions_by_callsite[key] = (
             self._redundant_conversions_by_callsite.get(key, 0) + 1

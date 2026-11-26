@@ -31,6 +31,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Apply timeline buffer limits immediately when reconfiguring profiling.
   Reducing the limit keeps the newest entries, and setting it to zero clears
   the timeline.
+- Skip redundant-conversion recording when monitoring is disabled or capture
+  policy restricts caller context or extra fields.
 
 ## [0.22.1] - 2026-11-04
 

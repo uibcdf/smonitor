@@ -47,6 +47,11 @@ permissions to `False`. Nested scopes combine permissions with AND, so a provide
 cannot relax a caller's restriction. `get_capture_policy()` lets providers inspect
 the current permissions **before** constructing diagnostic payloads.
 
+Redundant-conversion records include caller context and extra fields. Recording
+requires enabled monitoring and both `inherited_context` and `extra` permissions.
+Providers can check these conditions before resolving a caller or formatting a
+target unit.
+
 `safe_extra` accepts an exact `dict` containing at most 32 aggregate fields, including
 inherited safe facts. Keys are nonempty strings of at most 80 characters. Values
 are exact builtin `str` (at most 256 characters), `bool`, `None`, signed integers
