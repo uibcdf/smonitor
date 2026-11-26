@@ -6,6 +6,7 @@ import sys
 import pytest
 
 import smonitor
+from smonitor import cli
 from smonitor.handlers.memory import MemoryHandler
 
 
@@ -143,3 +144,128 @@ def test_identity_bundle_rejects_invalid_limit(limit):
 def test_identity_bundle_rejects_invalid_allowlist(codes):
     with pytest.raises(ValueError, match="identity bundle selection"):
         smonitor.collect_identity_bundle(allowed_codes=codes)
+
+
+@pytest.fixture
+def identity_capture_pair(tmp_path):
+    manager = smonitor.configure(
+        handlers=[MemoryHandler()],
+        level="WARNING",
+        event_buffer_size=10,
+        duplicate_policy="off",
+        capture_logging=False,
+        capture_warnings=False,
+        capture_exceptions=False,
+    )
+    for code in ("T-OUTSIDE-WINDOW", "T-E001", "T-E001", "SYNTHETIC-UNAPPROVED"):
+        manager.emit("ERROR", "Synthetic incident", source="example", code=code)
+    previous = smonitor.export_identity_bundle(
+        tmp_path / "synthetic-local-before.json",
+        max_events=3,
+        allowed_codes={"T-E001", "T-OUTSIDE-WINDOW"},
+    )
+    manager.configure(event_buffer_size=0)
+    current = smonitor.export_identity_bundle(tmp_path / "synthetic-local-after.json")
+    return current, previous
+
+
+def test_compare_identity_bundles_counts_selected_events_and_coverage(identity_capture_pair):
+    current, previous = identity_capture_pair
+    prior = json.loads(previous.read_text(encoding="utf-8"))
+    fingerprint = prior["events"][0]["fingerprint"]
+    prior["events"][-1]["fingerprint"] = None
+    prior["coverage"]["unrecognized"] = "synthetic-coverage-secret"
+    prior["project_config"] = {"value": "synthetic-config-secret"}
+    previous.write_text(json.dumps(prior), encoding="utf-8")
+
+    result = smonitor.compare_bundles(current, previous)
+
+    assert result["schema"] == "smonitor.identity-bundle-comparison@1"
+    assert result["code_delta"] == {"T-E001": {"before": 2, "after": 0, "delta": -2}}
+    assert result["fingerprint_delta"][fingerprint] == {"before": 2, "after": 0, "delta": -2}
+    assert result["disappeared_fingerprints"] == sorted(
+        {event["fingerprint"] for event in prior["events"] if event["fingerprint"] is not None}
+    )
+    assert result["coverage"]["previous"]["selected_events"] == 3
+    assert result["coverage"]["previous"]["retained_events"] == 4
+    assert result["coverage"]["previous"]["codes_omitted"] == 1
+    assert result["coverage"]["previous"]["fingerprints_omitted"] == 1
+    assert result["coverage"]["previous"]["history_complete"] is False
+    assert result["coverage"]["current"]["selected_events"] == 0
+
+    serialized = json.dumps(result)
+    for marker in (
+        "synthetic-local-",
+        "synthetic-config-secret",
+        "synthetic-coverage-secret",
+        "SYNTHETIC-UNAPPROVED",
+        "T-OUTSIDE-WINDOW",
+    ):
+        assert marker not in serialized
+
+
+def test_cli_compares_identity_bundles_in_markdown(identity_capture_pair, monkeypatch, capsys):
+    current, previous = identity_capture_pair
+    before = json.loads(previous.read_text(encoding="utf-8"))
+    fingerprint = before["events"][0]["fingerprint"]
+    monkeypatch.setattr(
+        sys, "argv", ["smonitor", "compare", str(current), str(previous), "--format", "markdown"]
+    )
+
+    assert cli.main() == 0
+    output = capsys.readouterr().out
+    assert "selected retained events" in output
+    assert "| `T-E001` | 2 | 0 | -2 |" in output
+    assert f"| `{fingerprint}` | 2 | 0 | -2 |" in output
+    assert "synthetic-local-" not in output
+
+
+@pytest.mark.parametrize("schema", [None, "smonitor.identity-bundle@2"])
+def test_compare_rejects_incompatible_identity_schemas(identity_capture_pair, schema):
+    current, previous = identity_capture_pair
+    different = json.loads(current.read_text(encoding="utf-8"))
+    if schema is None:
+        different = {"triage": {}}
+    else:
+        different["schema"] = schema
+    current.write_text(json.dumps(different), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="identity bundles"):
+        smonitor.compare_bundles(current, previous)
+
+
+def test_compare_rejects_identity_comparison_results(identity_capture_pair):
+    current, previous = identity_capture_pair
+    comparison = smonitor.compare_bundles(current, previous)
+    current.write_text(json.dumps(comparison), encoding="utf-8")
+    previous.write_text(json.dumps(comparison), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="identity bundles"):
+        smonitor.compare_bundles(current, previous)
+
+
+@pytest.mark.parametrize(
+    ("section", "key", "value"),
+    [
+        ("coverage", "history_complete", True),
+        ("coverage", "selected_events", 2),
+        ("coverage", "codes_omitted", 0),
+        ("event", "code", "synthetic private text"),
+        ("event", "fingerprint", "synthetic private text"),
+    ],
+)
+def test_cli_rejects_invalid_identity_evidence(
+    identity_capture_pair, monkeypatch, capsys, section, key, value
+):
+    current, previous = identity_capture_pair
+    prior = json.loads(previous.read_text(encoding="utf-8"))
+    record = prior["coverage"] if section == "coverage" else prior["events"][0]
+    record[key] = value
+    previous.write_text(json.dumps(prior), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["smonitor", "compare", str(current), str(previous)])
+
+    assert cli.main() == 2
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "SMONITOR-BUNDLE-COMPARISON-INVALID" in captured.err
+    assert "synthetic private text" not in captured.err

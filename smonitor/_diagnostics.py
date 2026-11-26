@@ -1,4 +1,4 @@
-"""Catalog for SMonitor's own integration and capture diagnostics."""
+"""Catalog for SMonitor's own diagnostics."""
 
 CODES = {
     "SMONITOR-OBSERVATION-INVALID": {
@@ -37,6 +37,10 @@ CODES = {
     "SMONITOR-BUNDLE-SELECTION-INVALID": {
         "message": "Invalid identity bundle selection; use a nonnegative event limit and approved code identifiers.",
     },
+    "SMONITOR-BUNDLE-COMPARISON-INVALID": {
+        "message": "Invalid bundle comparison input.",
+        "user_hint": "Compare two rich bundles or two supported identity bundles with consistent coverage.",
+    },
     "SMONITOR-PROVIDER-INVALID": {
         "message": "Provider diagnostic declarations are invalid.",
         "user_hint": "Validate the provider's CODES and SIGNALS before registration.",
@@ -74,6 +78,14 @@ class ProviderRegistrationError(ValueError):
 
 class CapturePolicyError(ValueError):
     code = "SMONITOR-CAPTURE-INVALID"
+
+    def __init__(self):
+        entry = CODES[self.code]
+        super().__init__(entry["message"] + " " + entry["user_hint"])
+
+
+class BundleComparisonError(ValueError):
+    code = "SMONITOR-BUNDLE-COMPARISON-INVALID"
 
     def __init__(self):
         entry = CODES[self.code]

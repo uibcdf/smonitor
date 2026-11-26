@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import smonitor
@@ -68,7 +69,13 @@ def _parse_args() -> argparse.Namespace:
 def main() -> int:
     args = _parse_args()
     if args.command == "compare":
-        diff = compare_bundles(args.current, args.previous)
+        from smonitor._diagnostics import BundleComparisonError
+
+        try:
+            diff = compare_bundles(args.current, args.previous)
+        except BundleComparisonError as error:
+            print(f"[{error.code}] {error}", file=sys.stderr)
+            return 2
         if args.format == "markdown":
             print(format_bundle_comparison_markdown(diff))
         else:
