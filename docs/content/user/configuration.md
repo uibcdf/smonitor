@@ -67,6 +67,13 @@ limit refresh that group's activity.
 `_smonitor.py`. In permissive mode, an invalid fraction skips the rate limit
 and an invalid window falls back to the plain fraction.
 
+## Repeated diagnostics
+
+`duplicate_policy` with `emit_summary` or `emit_every_n` groups events by
+fingerprint, level, and capture scope. For events without a code, the message
+also identifies the group when capture permits text. An error that shares a
+fingerprint with a warning starts its own group.
+
 ## Activate catalog templates and contracts
 
 Your runtime catalog should be loaded in `_smonitor.py` so there is a single

@@ -47,6 +47,7 @@ _LEVEL_ORDER = {
 # Optional in-process consumers observe normalized events independently of
 # routing, so a test's configure(handlers=[]) cannot detach a pytest bridge.
 _EVENT_OBSERVERS: List[Any] = []
+_DuplicateKey = tuple[str, str, str, str | None]
 
 
 @dataclass
@@ -264,7 +265,7 @@ class Manager:
         self._degraded_handlers_announced: set[str] = set()
         self._warning_coalesce_state: Dict[str, Dict[str, Any]] = {}
         self._coalesced_warning_summaries: List[Dict[str, Any]] = []
-        self._duplicate_state: Dict[str, Dict[str, Any]] = {}
+        self._duplicate_state: Dict[_DuplicateKey, Dict[str, Any]] = {}
         self._duplicate_summaries: List[Dict[str, Any]] = []
         self._redundant_conversions_by_callsite: Dict[str, int] = {}
         self._redundant_conversions_recent: List[Dict[str, Any]] = []
@@ -703,14 +704,22 @@ class Manager:
             "causal_chain": state.get("causal_chain"),
         }
 
-    def _duplicate_policy_key(self, event: Dict[str, Any]) -> Optional[str]:
+    def _duplicate_policy_key(self, event: Dict[str, Any]) -> _DuplicateKey | None:
         policy = self._config.duplicate_policy
         if policy not in {"emit_summary", "emit_every_n"}:
             return None
-        if event.get("code") in {"SMONITOR-WARNING-COALESCED", "SMONITOR-EVENT-DUPLICATE-SUMMARY"}:
+        code = event.get("code")
+        if code in {"SMONITOR-WARNING-COALESCED", "SMONITOR-EVENT-DUPLICATE-SUMMARY"}:
             return None
         fingerprint = event.get("fingerprint")
-        return fingerprint + capture_key() if fingerprint else None
+        if not fingerprint:
+            return None
+        message = None
+        if not code and get_capture_policy().exception_text:
+            text = event.get("message")
+            if type(text) is str:
+                message = text
+        return fingerprint, event["level"], capture_key(), message
 
     def _emit_deferred_summary(self, state, level, message, code, summary):
         saved = state["_capture"]
@@ -751,7 +760,7 @@ class Manager:
             "last_message": state.get("last_message"),
         }
 
-    def _finalize_duplicate_summary(self, key: str) -> Optional[Dict[str, Any]]:
+    def _finalize_duplicate_summary(self, key: _DuplicateKey) -> Optional[Dict[str, Any]]:
         state = self._duplicate_state.get(key)
         if not state or state.get("suppressed_count", 0) <= 0:
             return None

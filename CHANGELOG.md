@@ -40,6 +40,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Track rate limits independently for each filter rule and validate fractions
   and windows when checking project configuration.
 - Clear idle groups in timed rate limits during subsequent policy evaluation.
+- Separate duplicate suppression by level and, for uncoded events with available
+  text, by message.
 
 ## [0.22.1] - 2026-11-04
 

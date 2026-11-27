@@ -148,6 +148,50 @@ def test_duplicate_policy_emit_every_n_emits_periodically():
     assert report["duplicate_summaries"][-1]["suppressed_count"] == 2
 
 
+@pytest.mark.parametrize("policy", ["emit_summary", "emit_every_n"])
+@pytest.mark.parametrize("code", [None, "W1"])
+def test_duplicate_policy_admits_the_first_event_at_each_level(policy, code):
+    memory = MemoryHandler(max_events=10)
+    manager = smonitor.configure(
+        profile="user",
+        level="WARNING",
+        handlers=[memory],
+        duplicate_policy=policy,
+        duplicate_every_n=3,
+    )
+
+    warning = smonitor.emit("WARNING", "retrying", source="pkg.read", code=code)
+    failure = smonitor.emit("ERROR", "read failed", source="pkg.read", code=code)
+    smonitor.emit("WARNING", "retrying", source="pkg.read", code=code)
+
+    assert failure["fingerprint"] == warning["fingerprint"]
+    assert [event["level"] for event in memory.events] == ["WARNING", "ERROR"]
+    report = manager.report()
+    assert report["errors_total"] == 1
+    assert report["duplicate_summaries"][-1]["suppressed_count"] == 1
+    assert report["duplicate_summaries"][-1]["level"] == "WARNING"
+
+
+def test_duplicate_policy_distinguishes_uncoded_messages():
+    memory = MemoryHandler(max_events=10)
+    manager = smonitor.configure(
+        profile="user",
+        level="WARNING",
+        handlers=[memory],
+        duplicate_policy="emit_summary",
+    )
+    messages = ["retrying", "using cached data", "retrying"]
+
+    events = [smonitor.emit("WARNING", message, source="pkg.read") for message in messages]
+
+    assert len({event["fingerprint"] for event in events}) == 1
+    assert [event["message"] for event in memory.events] == messages[:2]
+    summaries = manager.flush_duplicate_summaries()
+    assert len(summaries) == 1
+    assert summaries[0]["total_occurrences"] == 2
+    assert summaries[0]["last_message"] == "retrying"
+
+
 def test_signal_records_call_and_context():
     manager = get_manager()
     smonitor.configure(profile="user", strict_signals=False)
