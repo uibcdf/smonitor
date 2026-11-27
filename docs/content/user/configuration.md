@@ -74,6 +74,12 @@ fingerprint, level, and capture scope. For events without a code, the message
 also identifies the group when capture permits text. An error that shares a
 fingerprint with a warning starts its own group.
 
+Duplicate suppression tracks the 1,024 most recently seen groups. Retiring
+a group emits a summary of its suppressed events if any are pending. The next
+occurrence of a retired group is delivered as a first event. With
+`emit_every_n`, a `duplicate_every_n` of one or less lets every event through
+without tracking groups.
+
 With `warning_coalesce_window_s`, repeats refresh their warning group's
 inactivity window. The next admitted event retires groups past that window.
 Groups with suppressed repeats emit a summary with the retry details allowed

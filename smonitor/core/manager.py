@@ -46,7 +46,8 @@ _LEVEL_ORDER = {
 }
 
 _DuplicateKey = tuple[str, str, str, str | None]
-_PendingWarningSummary = tuple[Dict[str, Any], Dict[str, Any]]
+_PendingSummary = tuple[Dict[str, Any], Dict[str, Any]]
+_DUPLICATE_GROUP_LIMIT = 1024
 _COALESCED_WARNING_CODE = "SMONITOR-WARNING-COALESCED"
 _DUPLICATE_SUMMARY_CODE = "SMONITOR-EVENT-DUPLICATE-SUMMARY"
 _DEFERRED_SUMMARY_CODES = frozenset({_COALESCED_WARNING_CODE, _DUPLICATE_SUMMARY_CODE})
@@ -284,8 +285,9 @@ class Manager:
         self._warning_coalesce_lock = threading.RLock()
         self._warning_coalesce_peak = 0
         self._coalesced_warning_summaries: deque[Dict[str, Any]] = deque(maxlen=20)
-        self._duplicate_state: Dict[_DuplicateKey, Dict[str, Any]] = {}
-        self._duplicate_summaries: List[Dict[str, Any]] = []
+        self._duplicate_state: OrderedDict[_DuplicateKey, Dict[str, Any]] = OrderedDict()
+        self._duplicate_lock = threading.RLock()
+        self._duplicate_summaries: deque[Dict[str, Any]] = deque(maxlen=20)
         self._redundant_conversions_by_callsite: Dict[str, int] = {}
         self._redundant_conversions_recent: List[Dict[str, Any]] = []
         self._session_id = new_identifier()
@@ -718,9 +720,6 @@ class Manager:
         }
 
     def _duplicate_policy_key(self, event: Dict[str, Any]) -> _DuplicateKey | None:
-        policy = self._config.duplicate_policy
-        if policy not in {"emit_summary", "emit_every_n"}:
-            return None
         code = event.get("code")
         if code in _DEFERRED_SUMMARY_CODES:
             return None
@@ -753,7 +752,7 @@ class Manager:
             self.emit(
                 level,
                 message,
-                source=state.get("source"),
+                source=summary.get("source"),
                 category="diagnostics",
                 code=code,
                 extra=summary,
@@ -772,44 +771,68 @@ class Manager:
             "last_message": state.get("last_message"),
         }
 
-    def _finalize_duplicate_summary(self, key: _DuplicateKey) -> Optional[Dict[str, Any]]:
-        state = self._duplicate_state.get(key)
-        if not state or state.get("suppressed_count", 0) <= 0:
+    def _finalize_duplicate_summary(self, state: Dict[str, Any]) -> Dict[str, Any] | None:
+        if state["suppressed_count"] <= 0:
             return None
         summary = self._build_duplicate_summary(state)
         self._duplicate_summaries.append(summary)
-        self._duplicate_summaries = self._duplicate_summaries[-20:]
-        self._duplicate_state[key] = {
-            **state,
-            "suppressed_count": 0,
-        }
+        state["suppressed_count"] = 0
+        return summary
+
+    def _emit_duplicate_summary(self, state: Dict[str, Any], summary: Dict[str, Any]) -> None:
         self._emit_deferred_summary(
             state,
-            state.get("level") or "INFO",
+            summary.get("level") or "INFO",
             INTERNAL_CODES[_DUPLICATE_SUMMARY_CODE]["message"],
             _DUPLICATE_SUMMARY_CODE,
             summary,
         )
-        return summary
 
     def flush_duplicate_summaries(self) -> List[Dict[str, Any]]:
-        summaries: List[Dict[str, Any]] = []
-        for key in list(self._duplicate_state):
-            summary = self._finalize_duplicate_summary(key)
-            if summary is not None:
-                summaries.append(summary)
-        return summaries
+        finalized: list[_PendingSummary] = []
+        with self._duplicate_lock:
+            for state in self._duplicate_state.values():
+                summary = self._finalize_duplicate_summary(state)
+                if summary is not None:
+                    finalized.append((state, summary))
+        for state, summary in finalized:
+            self._emit_duplicate_summary(state, summary)
+        return [summary for _, summary in finalized]
 
     def _maybe_apply_duplicate_policy(self, event: Dict[str, Any]) -> bool:
+        config = self._config
+        policy = config.duplicate_policy
+        if policy not in {"emit_summary", "emit_every_n"}:
+            return False
+        every_n = config.duplicate_every_n
+        if policy == "emit_every_n" and every_n <= 1:
+            return False
         key = self._duplicate_policy_key(event)
         if key is None:
             return False
-        state = self._duplicate_state.get(key)
-        if state is None:
-            self._duplicate_state[key] = {
+        evicted = None
+        with self._duplicate_lock:
+            groups = self._duplicate_state
+            state = groups.get(key)
+            if state is not None:
+                state["count"] += 1
+                state["last_message"] = event.get("message")
+                state["code"] = event.get("code")
+                state["source"] = event.get("source")
+                groups.move_to_end(key)
+                suppressed = policy == "emit_summary" or state["count"] % every_n != 0
+                state["suppressed_count"] += suppressed
+                return suppressed
+
+            if len(groups) >= _DUPLICATE_GROUP_LIMIT:
+                _, oldest = groups.popitem(last=False)
+                summary = self._finalize_duplicate_summary(oldest)
+                if summary is not None:
+                    evicted = (oldest, summary)
+            groups[key] = {
                 "fingerprint": event.get("fingerprint"),
                 "_capture": capture_state(),
-                "policy": self._config.duplicate_policy,
+                "policy": policy,
                 "count": 1,
                 "suppressed_count": 0,
                 "code": event.get("code"),
@@ -817,29 +840,13 @@ class Manager:
                 "level": event.get("level"),
                 "last_message": event.get("message"),
             }
-            return False
-        state["count"] += 1
-        state["last_message"] = event.get("message")
-        state["code"] = event.get("code")
-        state["source"] = event.get("source")
-        state["level"] = event.get("level")
-        self._duplicate_state[key] = state
-        if self._config.duplicate_policy == "emit_summary":
-            state["suppressed_count"] += 1
-            self._duplicate_state[key] = state
-            return True
-        every_n = self._config.duplicate_every_n
-        if every_n <= 1:
-            return False
-        if state["count"] % every_n == 0:
-            return False
-        state["suppressed_count"] += 1
-        self._duplicate_state[key] = state
-        return True
+        if evicted is not None:
+            self._emit_duplicate_summary(*evicted)
+        return False
 
     def _finalize_coalesced_warnings(
         self, groups: Iterable[Dict[str, Any]]
-    ) -> list[_PendingWarningSummary]:
+    ) -> list[_PendingSummary]:
         finalized = []
         for state in groups:
             if state["count"] > 0:
@@ -849,9 +856,7 @@ class Manager:
                 finalized.append((state, summary))
         return finalized
 
-    def _expire_coalesced_warnings(
-        self, now: float, window_s: float
-    ) -> list[_PendingWarningSummary]:
+    def _expire_coalesced_warnings(self, now: float, window_s: float) -> list[_PendingSummary]:
         groups = self._warning_coalesce_state
         if not groups:
             return []
@@ -875,9 +880,7 @@ class Manager:
             self._warning_coalesce_peak = len(groups)
         return self._finalize_coalesced_warnings(expired)
 
-    def _emit_coalesced_warning_summaries(
-        self, summaries: Iterable[_PendingWarningSummary]
-    ) -> None:
+    def _emit_coalesced_warning_summaries(self, summaries: Iterable[_PendingSummary]) -> None:
         # Dispatch outside the coalescing lock because handlers may emit.
         for state, summary in summaries:
             self._emit_deferred_summary(
@@ -1265,7 +1268,6 @@ class Manager:
         events_by_source: Dict[str, int] = {}
         events_by_resource: Dict[str, int] = {}
         slow_signals_recent: List[Dict[str, Any]] = []
-        duplicate_summaries: List[Dict[str, Any]] = list(self._duplicate_summaries)
         for event in self._event_buffer:
             code = event.get("code")
             if code:
@@ -1307,10 +1309,13 @@ class Manager:
                 for state in self._warning_coalesce_state.values()
                 if state["count"] > 0
             )
-        for state in self._duplicate_state.values():
-            if state.get("suppressed_count", 0) > 0:
-                duplicate_summaries.append(self._build_duplicate_summary(state))
-        duplicate_summaries = duplicate_summaries[-20:]
+        with self._duplicate_lock:
+            duplicate_summaries = self._duplicate_summaries.copy()
+            duplicate_summaries.extend(
+                self._build_duplicate_summary(state)
+                for state in self._duplicate_state.values()
+                if state["suppressed_count"] > 0
+            )
         top_codes = _top_items(events_by_code)
         top_sources = _top_items(events_by_source)
         top_fingerprints = [
@@ -1382,7 +1387,7 @@ class Manager:
             "events_by_resource": events_by_resource,
             "slow_signals_recent": slow_signals_recent,
             "coalesced_warnings": list(coalesced_warnings),
-            "duplicate_summaries": duplicate_summaries,
+            "duplicate_summaries": list(duplicate_summaries),
             "redundant_conversions_total": sum(self._redundant_conversions_by_callsite.values()),
             "redundant_conversions_by_callsite": dict(self._redundant_conversions_by_callsite),
             "redundant_conversions_recent": list(self._redundant_conversions_recent),

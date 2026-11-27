@@ -192,6 +192,66 @@ def test_duplicate_policy_distinguishes_uncoded_messages():
     assert summaries[0]["last_message"] == "retrying"
 
 
+@pytest.mark.parametrize("every_n", [0, 1])
+def test_duplicate_policy_allows_every_event_without_tracking_groups(every_n):
+    memory = MemoryHandler(max_events=10)
+    manager = smonitor.configure(
+        profile="user",
+        level="WARNING",
+        handlers=[memory],
+        duplicate_policy="emit_every_n",
+        duplicate_every_n=every_n,
+    )
+    for message in ["retrying", "retrying", "using another resource"]:
+        smonitor.emit("WARNING", message, source="pkg.read")
+
+    assert len(memory.events) == 3
+    assert not manager._duplicate_state
+
+
+@pytest.mark.parametrize("policy", ["emit_summary", "emit_every_n"])
+def test_duplicate_policy_bounds_groups_and_finalizes_least_recent(policy, monkeypatch):
+    monkeypatch.setattr("smonitor.core.manager._DUPLICATE_GROUP_LIMIT", 2)
+    memory = MemoryHandler(max_events=10)
+    manager = smonitor.configure(
+        profile="user",
+        level="WARNING",
+        handlers=[memory],
+        event_buffer_size=0,
+        duplicate_policy=policy,
+        duplicate_every_n=3,
+    )
+
+    def warn(message):
+        smonitor.emit("WARNING", message, source="pkg.read")
+
+    for message in ["active", "idle", "idle", "active", "fresh"]:
+        warn(message)
+
+    assert len(manager._duplicate_state) == 2
+    assert [event["code"] for event in memory.events] == [
+        None,
+        None,
+        "SMONITOR-EVENT-DUPLICATE-SUMMARY",
+        None,
+    ]
+    eviction = memory.events[2]["extra"]
+    assert eviction["last_message"] == "idle"
+    assert eviction["suppressed_count"] == 1
+    assert eviction["total_occurrences"] == 2
+
+    flushed = manager.flush_duplicate_summaries()
+    assert [summary["last_message"] for summary in flushed] == ["active"]
+    assert [summary["last_message"] for summary in manager.report()["duplicate_summaries"]] == [
+        "idle",
+        "active",
+    ]
+    warn("idle")
+    assert memory.events[-1]["message"] == "idle"
+    assert len(manager._duplicate_state) == 2
+    assert sum(event["code"] == "SMONITOR-EVENT-DUPLICATE-SUMMARY" for event in memory.events) == 2
+
+
 def test_signal_records_call_and_context():
     manager = get_manager()
     smonitor.configure(profile="user", strict_signals=False)

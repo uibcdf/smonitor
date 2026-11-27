@@ -44,6 +44,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   text, by message.
 - Release expired warning groups while retaining their retry summaries and
   originating safe facts.
+- Bound duplicate suppression to the latest 1,024 groups. Retired groups
+  emit their pending summaries, and a policy that delivers every event skips
+  duplicate tracking.
 
 ## [0.22.1] - 2026-11-04
 
