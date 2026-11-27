@@ -1230,6 +1230,11 @@ class Manager:
         return _serialize_timeline(timeline)
 
     def report(self) -> Dict[str, Any]:
+        report, _ = self._report_and_events()
+        return report
+
+    def _report_and_events(self) -> tuple[Dict[str, Any], List[Dict[str, Any]]]:
+        retained_events = self.recent_events()
         timings_summary = {}
         with self._profiling_lock:
             for key, series in self._timings.items():
@@ -1291,7 +1296,7 @@ class Manager:
         events_by_source: Dict[str, int] = {}
         events_by_resource: Dict[str, int] = {}
         slow_signals_recent: List[Dict[str, Any]] = []
-        for event in self._event_buffer:
+        for event in retained_events:
             code = event.get("code")
             if code:
                 events_by_code[str(code)] = events_by_code.get(str(code), 0) + 1
@@ -1357,12 +1362,12 @@ class Manager:
         )[:5]
         blocking_incidents = [
             event
-            for event in self._event_buffer
+            for event in retained_events
             if _level_value(str(event.get("level"))) >= _level_value("ERROR")
         ][-10:]
         actionable_incidents = [
             event
-            for event in self._event_buffer
+            for event in retained_events
             if isinstance((event.get("extra") or {}), dict)
             and (event.get("extra") or {}).get("recommended_action")
         ][-10:]
@@ -1386,7 +1391,7 @@ class Manager:
                     profiling_meta.update(data)
             except Exception:
                 continue
-        return {
+        report = {
             **self._counts,
             "run_id": self._run_id,
             "session_id": self._session_id,
@@ -1401,7 +1406,7 @@ class Manager:
             "timeline": _serialize_timeline(timeline),
             "profiling_meta": profiling_meta,
             "peak_memory": None,
-            "events_buffered": len(self._event_buffer),
+            "events_buffered": len(retained_events),
             "runtime_warnings": list(self._runtime_warnings),
             "events_by_code": events_by_code,
             "events_by_category": events_by_category,
@@ -1425,6 +1430,7 @@ class Manager:
             "actionable_incidents": actionable_incidents,
             "recurrent_incidents": recurrent_incidents,
         }
+        return report, retained_events
 
     def get_codes(self) -> Dict[str, Dict[str, Any]]:
         return dict(self._codes)

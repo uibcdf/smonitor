@@ -44,6 +44,30 @@ def test_event_buffer_resize_trims_history_and_bundle_immediately():
     assert [event["message"] for event in manager.recent_events()] == ["new"]
 
 
+@pytest.mark.parametrize("as_bundle", [False, True])
+def test_report_and_bundle_use_one_event_snapshot_when_a_hook_emits(as_bundle):
+    manager = smonitor.configure(profile="user", handlers=[], event_buffer_size=2)
+    manager.emit("WARNING", "retained before the report", code="BEFORE")
+
+    def collect_profiling_data():
+        manager.emit("WARNING", "emitted by the profiling hook", code="HOOK")
+        return {"hook_ran": True}
+
+    manager.configure(handlers=[], profiling_hooks=[collect_profiling_data])
+    if as_bundle:
+        bundle = smonitor.collect_bundle()
+        report = bundle["report"]
+        assert [event["code"] for event in bundle["events"]] == ["BEFORE"]
+        assert bundle["triage"]["events_by_code"] == {"BEFORE": 1}
+    else:
+        report = manager.report()
+
+    assert report["events_buffered"] == 1
+    assert report["events_by_code"] == {"BEFORE": 1}
+    assert report["profiling_meta"] == {"hook_ran": True}
+    assert [event["code"] for event in manager.recent_events()] == ["BEFORE", "HOOK"]
+
+
 def test_bundle_serializes_immutable_config_containers_as_json_arrays(tmp_path: Path):
     cfg = tmp_path / "_smonitor.py"
     cfg.write_text("SMONITOR = {}\n")

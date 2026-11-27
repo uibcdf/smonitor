@@ -385,14 +385,16 @@ def collect_bundle(
     manager.flush_coalesced_warnings()
     manager.flush_duplicate_summaries()
     cfg = asdict(manager.config)
-    report = manager.report()
+    report, retained_events = manager._report_and_events()
     since_dt = _parse_since(since)
     fields = tuple(redact_fields or ())
     if drop_extra or drop_context or fields:
         _sanitize_report(
             report, drop_extra=drop_extra, drop_context=drop_context, redact_fields=fields
         )
-    events = manager.recent_events(max_events) if include_events else []
+    events = retained_events if include_events else []
+    if include_events and max_events is not None:
+        events = events[-max_events:] if max_events > 0 else []
     if since_dt:
         filtered = []
         for event in events:
