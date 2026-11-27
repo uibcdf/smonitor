@@ -8,13 +8,13 @@ import re
 import threading
 import warnings
 from array import array
-from collections import deque
+from collections import OrderedDict, deque
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from time import time
+from time import monotonic
 from typing import Any, Dict, Iterable, List, Optional
 
 from .._diagnostics import CODES as INTERNAL_CODES
@@ -22,6 +22,7 @@ from ..policy.engine import PolicyEngine
 from ..validation import validate_event
 from .capture import (
     DETAILED,
+    _deferred_summary_scope,
     capture_facts,
     capture_key,
     capture_state,
@@ -44,10 +45,26 @@ _LEVEL_ORDER = {
     "CRITICAL": 50,
 }
 
+_DuplicateKey = tuple[str, str, str, str | None]
+_PendingWarningSummary = tuple[Dict[str, Any], Dict[str, Any]]
+_COALESCED_WARNING_CODE = "SMONITOR-WARNING-COALESCED"
+_DUPLICATE_SUMMARY_CODE = "SMONITOR-EVENT-DUPLICATE-SUMMARY"
+_DEFERRED_SUMMARY_CODES = frozenset({_COALESCED_WARNING_CODE, _DUPLICATE_SUMMARY_CODE})
+_COALESCED_WARNING_RETRY_FIELDS = (
+    "retry_attempt",
+    "retry_max",
+    "retry_exhausted",
+    "retry_delay_s",
+    "failure_class",
+    "last_failure_reason",
+    "cause_exception_type",
+    "cause_code",
+    "causal_chain",
+)
+
 # Optional in-process consumers observe normalized events independently of
 # routing, so a test's configure(handlers=[]) cannot detach a pytest bridge.
 _EVENT_OBSERVERS: List[Any] = []
-_DuplicateKey = tuple[str, str, str, str | None]
 
 
 @dataclass
@@ -263,8 +280,10 @@ class Manager:
         self._event_buffer: List[Dict[str, Any]] = []
         self._runtime_warnings: List[str] = []
         self._degraded_handlers_announced: set[str] = set()
-        self._warning_coalesce_state: Dict[str, Dict[str, Any]] = {}
-        self._coalesced_warning_summaries: List[Dict[str, Any]] = []
+        self._warning_coalesce_state: OrderedDict[str, Dict[str, Any]] = OrderedDict()
+        self._warning_coalesce_lock = threading.RLock()
+        self._warning_coalesce_peak = 0
+        self._coalesced_warning_summaries: deque[Dict[str, Any]] = deque(maxlen=20)
         self._duplicate_state: Dict[_DuplicateKey, Dict[str, Any]] = {}
         self._duplicate_summaries: List[Dict[str, Any]] = []
         self._redundant_conversions_by_callsite: Dict[str, int] = {}
@@ -666,13 +685,7 @@ class Manager:
 
         return message, hint, code_meta
 
-    def _coalesce_warning_key(self, event: Dict[str, Any]) -> Optional[str]:
-        if event.get("level") != "WARNING":
-            return None
-        if event.get("code") == "SMONITOR-WARNING-COALESCED":
-            return None
-        if self._config.warning_coalesce_window_s <= 0:
-            return None
+    def _coalesce_warning_key(self, event: Dict[str, Any]) -> str:
         extra = event.get("extra") or {}
         parts = [
             str(event.get("code") or ""),
@@ -709,7 +722,7 @@ class Manager:
         if policy not in {"emit_summary", "emit_every_n"}:
             return None
         code = event.get("code")
-        if code in {"SMONITOR-WARNING-COALESCED", "SMONITOR-EVENT-DUPLICATE-SUMMARY"}:
+        if code in _DEFERRED_SUMMARY_CODES:
             return None
         fingerprint = event.get("fingerprint")
         if not fingerprint:
@@ -722,8 +735,7 @@ class Manager:
         return fingerprint, event["level"], capture_key(), message
 
     def _emit_deferred_summary(self, state, level, message, code, summary):
-        saved = state["_capture"]
-        with diagnostic_scope(saved.policy, safe_extra=dict(saved.facts)):
+        with _deferred_summary_scope(state["_capture"]):
             approved = None
             if not get_capture_policy().extra:
                 approved = derived_metadata(
@@ -774,8 +786,8 @@ class Manager:
         self._emit_deferred_summary(
             state,
             state.get("level") or "INFO",
-            "Duplicate events were summarized.",
-            "SMONITOR-EVENT-DUPLICATE-SUMMARY",
+            INTERNAL_CODES[_DUPLICATE_SUMMARY_CODE]["message"],
+            _DUPLICATE_SUMMARY_CODE,
             summary,
         )
         return summary
@@ -825,102 +837,109 @@ class Manager:
         self._duplicate_state[key] = state
         return True
 
-    def _finalize_coalesced_warning(self, key: str) -> Optional[Dict[str, Any]]:
-        state = self._warning_coalesce_state.get(key)
-        if not state or state.get("count", 0) <= 0:
-            return None
-        summary = self._build_coalesced_warning_summary(state)
-        self._coalesced_warning_summaries.append(summary)
-        self._coalesced_warning_summaries = self._coalesced_warning_summaries[-20:]
-        self._warning_coalesce_state[key] = {
-            **state,
-            "count": 0,
-        }
-        self._emit_deferred_summary(
-            state,
-            "WARNING",
-            "Coalesced repeated warning events.",
-            "SMONITOR-WARNING-COALESCED",
-            summary,
-        )
-        return summary
+    def _finalize_coalesced_warnings(
+        self, groups: Iterable[Dict[str, Any]]
+    ) -> list[_PendingWarningSummary]:
+        finalized = []
+        for state in groups:
+            if state["count"] > 0:
+                summary = self._build_coalesced_warning_summary(state)
+                self._coalesced_warning_summaries.append(summary)
+                state["count"] = 0
+                finalized.append((state, summary))
+        return finalized
+
+    def _expire_coalesced_warnings(
+        self, now: float, window_s: float
+    ) -> list[_PendingWarningSummary]:
+        groups = self._warning_coalesce_state
+        if not groups:
+            return []
+        oldest = next(iter(groups.values()))
+        if window_s > 0 and now - oldest["last_timestamp"] <= window_s:
+            return []
+        newest = next(reversed(groups.values()))
+        if window_s <= 0 or now - newest["last_timestamp"] > window_s:
+            self._warning_coalesce_state = OrderedDict()
+            self._warning_coalesce_peak = 0
+            return self._finalize_coalesced_warnings(groups.values())
+
+        expired = []
+        while now - oldest["last_timestamp"] > window_s:
+            _, state = groups.popitem(last=False)
+            if state["count"] > 0:
+                expired.append(state)
+            oldest = next(iter(groups.values()))
+        if 2 * len(groups) < self._warning_coalesce_peak:
+            self._warning_coalesce_state = groups.copy()
+            self._warning_coalesce_peak = len(groups)
+        return self._finalize_coalesced_warnings(expired)
+
+    def _emit_coalesced_warning_summaries(
+        self, summaries: Iterable[_PendingWarningSummary]
+    ) -> None:
+        # Dispatch outside the coalescing lock because handlers may emit.
+        for state, summary in summaries:
+            self._emit_deferred_summary(
+                state,
+                "WARNING",
+                INTERNAL_CODES[_COALESCED_WARNING_CODE]["message"],
+                _COALESCED_WARNING_CODE,
+                summary,
+            )
 
     def flush_coalesced_warnings(self) -> List[Dict[str, Any]]:
-        summaries: List[Dict[str, Any]] = []
-        for key in list(self._warning_coalesce_state):
-            summary = self._finalize_coalesced_warning(key)
-            if summary is not None:
-                summaries.append(summary)
-        return summaries
+        with self._warning_coalesce_lock:
+            if not self._warning_coalesce_state:
+                return []
+            finalized = self._expire_coalesced_warnings(
+                monotonic(), self._config.warning_coalesce_window_s
+            )
+            finalized.extend(
+                self._finalize_coalesced_warnings(self._warning_coalesce_state.values())
+            )
+        self._emit_coalesced_warning_summaries(finalized)
+        return [summary for _, summary in finalized]
 
     def _maybe_coalesce_warning(self, event: Dict[str, Any]) -> bool:
-        key = self._coalesce_warning_key(event)
-        if key is None:
+        window_s = self._config.warning_coalesce_window_s
+        eligible = window_s > 0 and event["level"] == "WARNING"
+        if not eligible and not self._warning_coalesce_state:
             return False
-        now = time()
-        state = self._warning_coalesce_state.get(key)
-        if state is None:
-            self._warning_coalesce_state[key] = {
-                "_capture": capture_state(),
-                "count": 0,
-                "last_timestamp": now,
-                "message": event.get("message"),
-                "source": event.get("source"),
-                "code": event.get("code"),
-                "resource": (event.get("extra") or {}).get("resource"),
-                "caller": (event.get("extra") or {}).get("caller"),
-                "retry_attempt": (event.get("extra") or {}).get("retry_attempt"),
-                "retry_max": (event.get("extra") or {}).get("retry_max"),
-                "retry_exhausted": (event.get("extra") or {}).get("retry_exhausted"),
-                "retry_delay_s": (event.get("extra") or {}).get("retry_delay_s"),
-                "failure_class": (event.get("extra") or {}).get("failure_class"),
-                "last_failure_reason": (event.get("extra") or {}).get("last_failure_reason"),
-                "cause_exception_type": (event.get("extra") or {}).get("cause_exception_type"),
-                "cause_code": (event.get("extra") or {}).get("cause_code"),
-                "causal_chain": (event.get("extra") or {}).get("causal_chain"),
-            }
+        if event.get("code") in _DEFERRED_SUMMARY_CODES:
             return False
-        if now - state["last_timestamp"] > self._config.warning_coalesce_window_s:
-            self._finalize_coalesced_warning(key)
-            self._warning_coalesce_state[key] = {
-                "_capture": capture_state(),
-                "count": 0,
-                "last_timestamp": now,
-                "message": event.get("message"),
-                "source": event.get("source"),
-                "code": event.get("code"),
-                "resource": (event.get("extra") or {}).get("resource"),
-                "caller": (event.get("extra") or {}).get("caller"),
-                "retry_attempt": (event.get("extra") or {}).get("retry_attempt"),
-                "retry_max": (event.get("extra") or {}).get("retry_max"),
-                "retry_exhausted": (event.get("extra") or {}).get("retry_exhausted"),
-                "retry_delay_s": (event.get("extra") or {}).get("retry_delay_s"),
-                "failure_class": (event.get("extra") or {}).get("failure_class"),
-                "last_failure_reason": (event.get("extra") or {}).get("last_failure_reason"),
-                "cause_exception_type": (event.get("extra") or {}).get("cause_exception_type"),
-                "cause_code": (event.get("extra") or {}).get("cause_code"),
-                "causal_chain": (event.get("extra") or {}).get("causal_chain"),
-            }
-            return False
-        state["count"] += 1
-        state["last_timestamp"] = now
-        state["message"] = event.get("message")
-        extra = event.get("extra") or {}
-        for extra_key in (
-            "retry_attempt",
-            "retry_max",
-            "retry_exhausted",
-            "retry_delay_s",
-            "failure_class",
-            "last_failure_reason",
-            "cause_exception_type",
-            "cause_code",
-            "causal_chain",
-        ):
-            if extra_key in extra:
-                state[extra_key] = extra.get(extra_key)
-        self._warning_coalesce_state[key] = state
-        return True
+        key = self._coalesce_warning_key(event) if eligible else None
+        suppressed = False
+        with self._warning_coalesce_lock:
+            now = monotonic()
+            finalized = self._expire_coalesced_warnings(now, window_s)
+            if key is not None:
+                extra = event.get("extra") or {}
+                groups = self._warning_coalesce_state
+                state = groups.get(key)
+                if state is None:
+                    state = {
+                        "_capture": capture_state(),
+                        "count": 0,
+                        "source": event.get("source"),
+                        "code": event.get("code"),
+                        "resource": extra.get("resource"),
+                        "caller": extra.get("caller"),
+                    }
+                    groups[key] = state
+                    self._warning_coalesce_peak = max(self._warning_coalesce_peak, len(groups))
+                else:
+                    suppressed = True
+                    state["count"] += 1
+                    groups.move_to_end(key)
+                state["last_timestamp"] = now
+                state["message"] = event.get("message")
+                for field in _COALESCED_WARNING_RETRY_FIELDS:
+                    if field in extra:
+                        state[field] = extra[field]
+        if finalized:
+            self._emit_coalesced_warning_summaries(finalized)
+        return suppressed
 
     def emit(
         self,
@@ -1079,8 +1098,8 @@ class Manager:
         if self._maybe_apply_duplicate_policy(event):
             return event
 
-        # Soft enforcement for signals/contracts in dev/qa profiles
-        if self._config.profile in {"dev", "qa"} and source:
+        # Deferred summaries keep the original source for attribution.
+        if self._config.profile in {"dev", "qa"} and source and code not in _DEFERRED_SUMMARY_CODES:
             contract = self._signals.get(source)
             if contract is None:
                 # Backward-compatible fallback: match nearest source prefix.
@@ -1246,7 +1265,6 @@ class Manager:
         events_by_source: Dict[str, int] = {}
         events_by_resource: Dict[str, int] = {}
         slow_signals_recent: List[Dict[str, Any]] = []
-        coalesced_warnings: List[Dict[str, Any]] = list(self._coalesced_warning_summaries)
         duplicate_summaries: List[Dict[str, Any]] = list(self._duplicate_summaries)
         for event in self._event_buffer:
             code = event.get("code")
@@ -1282,10 +1300,13 @@ class Manager:
                     }
                 )
         slow_signals_recent = slow_signals_recent[-10:]
-        for state in self._warning_coalesce_state.values():
-            if state.get("count", 0) > 0:
-                coalesced_warnings.append(self._build_coalesced_warning_summary(state))
-        coalesced_warnings = coalesced_warnings[-20:]
+        with self._warning_coalesce_lock:
+            coalesced_warnings = self._coalesced_warning_summaries.copy()
+            coalesced_warnings.extend(
+                self._build_coalesced_warning_summary(state)
+                for state in self._warning_coalesce_state.values()
+                if state["count"] > 0
+            )
         for state in self._duplicate_state.values():
             if state.get("suppressed_count", 0) > 0:
                 duplicate_summaries.append(self._build_duplicate_summary(state))
@@ -1360,7 +1381,7 @@ class Manager:
             "events_by_source": events_by_source,
             "events_by_resource": events_by_resource,
             "slow_signals_recent": slow_signals_recent,
-            "coalesced_warnings": coalesced_warnings,
+            "coalesced_warnings": list(coalesced_warnings),
             "duplicate_summaries": duplicate_summaries,
             "redundant_conversions_total": sum(self._redundant_conversions_by_callsite.values()),
             "redundant_conversions_by_callsite": dict(self._redundant_conversions_by_callsite),

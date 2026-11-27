@@ -126,6 +126,26 @@ def derived_metadata(extra) -> dict:
     return result
 
 
+def _restricted_policy(active: CapturePolicy, policy: CapturePolicy) -> CapturePolicy:
+    return CapturePolicy(
+        active.arguments and policy.arguments,
+        active.exception_text and policy.exception_text,
+        active.inherited_context and policy.inherited_context,
+        active.extra and policy.extra,
+    )
+
+
+@contextmanager
+def _deferred_summary_scope(saved: _CaptureState):
+    """Use the originating facts under the current and originating permissions."""
+    combined = _restricted_policy(get_capture_policy(), saved.policy)
+    token = _capture.set(_CaptureState(combined, saved.facts))
+    try:
+        yield
+    finally:
+        _capture.reset(token)
+
+
 @contextmanager
 def diagnostic_scope(policy: CapturePolicy = METADATA_ONLY, *, safe_extra=None):
     """Restrict capture locally; token restoration works across awaits and errors.
@@ -135,14 +155,7 @@ def diagnostic_scope(policy: CapturePolicy = METADATA_ONLY, *, safe_extra=None):
     """
     if type(policy) is not CapturePolicy:
         raise CapturePolicyError()
-    previous = _capture.get()
-    active = previous.policy
-    combined = CapturePolicy(
-        active.arguments and policy.arguments,
-        active.exception_text and policy.exception_text,
-        active.inherited_context and policy.inherited_context,
-        active.extra and policy.extra,
-    )
+    combined = _restricted_policy(get_capture_policy(), policy)
     facts = capture_facts(safe_extra)
     token = _capture.set(_CaptureState(combined, tuple(facts.items())))
     try:

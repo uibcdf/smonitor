@@ -74,6 +74,12 @@ fingerprint, level, and capture scope. For events without a code, the message
 also identifies the group when capture permits text. An error that shares a
 fingerprint with a warning starts its own group.
 
+With `warning_coalesce_window_s`, repeats refresh their warning group's
+inactivity window. The next admitted event retires groups past that window.
+Groups with suppressed repeats emit a summary with the retry details allowed
+by capture policy.
+Flushing summaries also removes expired groups and keeps active windows open.
+
 ## Activate catalog templates and contracts
 
 Your runtime catalog should be loaded in `_smonitor.py` so there is a single

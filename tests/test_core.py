@@ -423,7 +423,7 @@ def test_warning_coalescing_expired_window_emits_summary_before_reset(monkeypatc
     manager._warning_coalesce_state.clear()
     manager._coalesced_warning_summaries.clear()
     moments = iter([10.0, 11.0, 20.5])
-    monkeypatch.setattr("smonitor.core.manager.time", lambda: next(moments))
+    monkeypatch.setattr("smonitor.core.manager.monotonic", lambda: next(moments))
 
     smonitor.emit("WARNING", "retry", source="pkg.mod", code="W1", extra={"resource": "181l"})
     smonitor.emit("WARNING", "retry", source="pkg.mod", code="W1", extra={"resource": "181l"})
@@ -434,3 +434,112 @@ def test_warning_coalescing_expired_window_emits_summary_before_reset(monkeypatc
     ]
     assert summary_events
     assert summary_events[-1]["extra"]["suppressed_count"] == 1
+
+
+def test_warning_coalescing_expires_idle_groups_on_a_different_event(monkeypatch):
+    now = 100.0
+    monkeypatch.setattr("smonitor.core.manager.monotonic", lambda: now)
+    memory = MemoryHandler(max_events=20)
+    manager = smonitor.configure(
+        profile="user",
+        level="INFO",
+        handlers=[memory],
+        warning_coalesce_window_s=5.0,
+    )
+
+    def retry(resource, attempt):
+        smonitor.emit(
+            "WARNING",
+            "retry",
+            source="pkg.read",
+            code="W1",
+            extra={"resource": resource, "retry_attempt": attempt},
+        )
+
+    retry("active", 1)
+    now = 101.0
+    retry("idle", 1)
+    now = 102.0
+    retry("idle", 2)
+    now = 105.0
+    retry("active", 2)
+
+    now = 107.0
+    smonitor.emit("INFO", "checkpoint", source="pkg.read")
+    assert len(manager._warning_coalesce_state) == 2
+
+    now = 108.0
+    smonitor.emit("ERROR", "read failed", source="pkg.read")
+
+    assert [group["resource"] for group in manager._warning_coalesce_state.values()] == ["active"]
+    summaries = [event for event in memory.events if event["code"] == "SMONITOR-WARNING-COALESCED"]
+    assert len(summaries) == 1
+    assert summaries[0]["extra"]["resource"] == "idle"
+    assert summaries[0]["extra"]["retry_attempt"] == 2
+    assert summaries[0]["extra"]["suppressed_count"] == 1
+    assert memory.events[-1]["level"] == "ERROR"
+
+    retry("idle", 3)
+    assert memory.events[-1]["code"] == "W1"
+    assert memory.events[-1]["extra"]["resource"] == "idle"
+
+
+def test_flush_coalesced_warnings_releases_expired_groups_only(monkeypatch):
+    now = 100.0
+    monkeypatch.setattr("smonitor.core.manager.monotonic", lambda: now)
+    memory = MemoryHandler(max_events=20)
+    manager = smonitor.configure(
+        profile="user",
+        level="WARNING",
+        handlers=[memory],
+        warning_coalesce_window_s=5.0,
+    )
+    for _ in range(2):
+        smonitor.emit("WARNING", "idle", source="pkg.read")
+    now = 104.0
+    for _ in range(2):
+        smonitor.emit("WARNING", "active", source="pkg.read")
+
+    now = 106.0
+    summaries = manager.flush_coalesced_warnings()
+
+    assert [summary["message"] for summary in summaries] == ["idle", "active"]
+    assert all(summary["suppressed_count"] == 1 for summary in summaries)
+    assert [group["message"] for group in manager._warning_coalesce_state.values()] == ["active"]
+    assert manager.flush_coalesced_warnings() == []
+
+    delivered = len(memory.events)
+    smonitor.emit("WARNING", "active", source="pkg.read")
+    assert len(memory.events) == delivered
+    smonitor.emit("WARNING", "idle", source="pkg.read")
+    assert len(memory.events) == delivered + 1
+
+
+def test_expired_summary_keeps_its_source_with_strict_signals(monkeypatch):
+    now = 100.0
+    monkeypatch.setattr("smonitor.core.manager.monotonic", lambda: now)
+    memory = MemoryHandler(max_events=10)
+    manager = smonitor.configure(
+        profile="qa",
+        level="WARNING",
+        handlers=[memory],
+        strict_signals=True,
+        strict_schema=True,
+        warning_coalesce_window_s=5.0,
+        signals={"pkg.read": {"extra_required": ["read_stage"]}},
+    )
+    for _ in range(2):
+        smonitor.emit(
+            "WARNING",
+            "retry",
+            source="pkg.read",
+            code="W1",
+            extra={"read_stage": "fetch"},
+        )
+
+    now = 106.0
+    smonitor.emit("ERROR", "analysis failed", source="pkg.analysis", code="E1")
+
+    assert [event["code"] for event in memory.events] == ["W1", "SMONITOR-WARNING-COALESCED", "E1"]
+    assert memory.events[1]["source"] == "pkg.read"
+    assert manager.report()["errors_total"] == 1

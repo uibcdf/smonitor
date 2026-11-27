@@ -40,6 +40,12 @@ CODES = {
     "SMONITOR-HANDLER-DEGRADED": {
         "message": "Handler '{name}' reached error threshold ({count}/{threshold}) and is considered degraded.",
     },
+    "SMONITOR-WARNING-COALESCED": {
+        "message": "Coalesced repeated warning events.",
+    },
+    "SMONITOR-EVENT-DUPLICATE-SUMMARY": {
+        "message": "Duplicate events were summarized.",
+    },
     "SMONITOR-BUNDLE-SELECTION-INVALID": {
         "message": "Invalid identity bundle selection; use a nonnegative event limit and approved code identifiers.",
     },

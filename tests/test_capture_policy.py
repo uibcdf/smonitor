@@ -341,6 +341,31 @@ def test_deferred_summaries_retain_capture_policy(mode):
     assert "UNAPPROVED_MESSAGE" not in json.dumps([handler.events, manager.report()])
 
 
+def test_expired_warning_summary_uses_its_own_safe_facts(monkeypatch):
+    now = 100.0
+    monkeypatch.setattr("smonitor.core.manager.monotonic", lambda: now)
+    manager, handler = configured(warning_coalesce_window_s=5)
+    previous_facts = {f"previous_{index}": index for index in range(32)}
+    current_facts = {f"current_{index}": index for index in range(32)}
+    with smonitor.diagnostic_scope(smonitor.METADATA_ONLY, safe_extra=previous_facts):
+        for _ in range(2):
+            smonitor.emit("WARNING", "previous warning", source="provider")
+
+    now = 106.0
+    with smonitor.diagnostic_scope(smonitor.METADATA_ONLY, safe_extra=current_facts):
+        smonitor.emit("ERROR", "new error", source="provider")
+
+    assert [event["code"] for event in handler.events] == [
+        None,
+        "SMONITOR-WARNING-COALESCED",
+        None,
+    ]
+    assert previous_facts.items() <= handler.events[1]["extra"].items()
+    assert not current_facts.keys() & handler.events[1]["extra"].keys()
+    assert current_facts.items() <= handler.events[2]["extra"].items()
+    assert manager.report()["coalesced_warnings"][-1]["suppressed_count"] == 1
+
+
 def test_route_transforms_cannot_reintroduce_unapproved_payloads():
     manager, handler = configured()
     raw = Opaque()
