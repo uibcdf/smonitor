@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import platform
 import re
 import sys
 from collections import Counter
@@ -381,6 +380,8 @@ def collect_bundle(
     drop_context: bool = False,
     redact_fields: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
+    import platform
+
     manager = get_manager()
     manager.flush_coalesced_warnings()
     manager.flush_duplicate_summaries()

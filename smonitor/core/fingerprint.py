@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-import hashlib
 import json
 from typing import Any, Dict
+
+_sha256 = None
 
 _FINGERPRINT_EXTRA_KEYS = [
     "caller",
@@ -36,6 +37,13 @@ def build_event_fingerprint(
     exception_type: Any,
     extra: Dict[str, Any] | None,
 ) -> str:
+    global _sha256
+    sha256 = _sha256
+    if sha256 is None:
+        from hashlib import sha256
+
+        _sha256 = sha256
+
     base = {
         "code": code or "",
         "source": source or "",
@@ -43,4 +51,4 @@ def build_event_fingerprint(
         "extra": fingerprint_extra_subset(extra),
     }
     raw = json.dumps(base, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str)
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+    return sha256(raw.encode("utf-8")).hexdigest()[:16]

@@ -423,14 +423,30 @@ Scope:
   `test_importing_smonitor_does_not_pull_in_importlib_metadata`.
 
 Constraints:
-- this moves imports between modules and can change import order and cycles,
-  which is why it is deliberately *not* pre-1.0 work;
+- moving imports can change import order and cycles. Verify each slice with
+  a fresh interpreter and the affected public contract checks.
 - no public symbol may become lazily resolved: deferring `smonitor.bundle`
   behind a module-level `__getattr__` was measured (worth 1.6 ms) and rejected
   on those grounds.
 
 Target window:
-- after 1.0.0, alongside Project A/B.
+- Advance locally measured slices during stabilization while complete
+  Ixtlilton validation is deferred.
+
+#### First startup slice
+
+Hashing and UUID helpers load when first used. Platform inspection loads when
+collecting a rich bundle. The subprocess guard checks the eager public exports
+and the first use of all three paths.
+
+Across 13 fresh Python 3.14.10 interpreters per revision, median import CPU
+fell from 59.1 to 54.0 ms. The measurement uses warmed bytecode and a fixture
+for the build-generated version module. Import through first emission took
+59.3 ms before and 58.5 ms after. The first rich bundle took 0.65 ms before
+and 2.37 ms after.
+
+Review `pathlib` across configuration, bundles and integrations together.
+Several of these imports also supply types used by public annotations.
 
 ## Futurist Backlog (Agent-First + Scientific Libraries)
 

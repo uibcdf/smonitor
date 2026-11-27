@@ -20,6 +20,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   function or span. Reports expose the sample count alongside the total count
   and maximum across all recorded durations.
 - Avoid shifting retained events on each write to a full event buffer.
+- Defer hashing, UUID generation and platform inspection imports until the
+  first operation that needs them.
 
 ### Fixed
 

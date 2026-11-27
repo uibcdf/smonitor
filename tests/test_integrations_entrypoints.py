@@ -101,3 +101,41 @@ def test_importing_smonitor_does_not_pull_in_importlib_metadata():
         "importing smonitor pulled in importlib.metadata; "
         "the version lookup should read _version.py first"
     )
+
+
+def test_importing_smonitor_defers_runtime_and_bundle_helpers():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    import smonitor
+
+    package_parent = Path(smonitor.__file__).resolve().parent.parent
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-S",
+            "-c",
+            """\
+import sys
+sys.path.insert(0, sys.argv[1])
+before = set(sys.modules)
+import smonitor
+assert set(smonitor.__all__) <= set(vars(smonitor))
+deferred = {"hashlib", "platform", "uuid"}
+loaded = (set(sys.modules) - before) & deferred
+assert not loaded, sorted(loaded)
+manager = smonitor.get_manager()
+assert len(manager.get_runtime_identifiers()["run_id"]) == 32
+event = manager.emit("WARNING", "first diagnostic", code="TEST-STARTUP")
+assert len(event["fingerprint"]) == 16
+repeat = manager.emit("WARNING", "another diagnostic", code="TEST-STARTUP")
+assert repeat["fingerprint"] == event["fingerprint"]
+assert smonitor.collect_bundle()["platform"]["system"]
+""",
+            str(package_parent),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
