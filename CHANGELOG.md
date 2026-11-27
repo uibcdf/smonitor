@@ -39,6 +39,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   log records.
 - Track rate limits independently for each filter rule and validate fractions
   and windows when checking project configuration.
+- Clear idle groups in timed rate limits during subsequent policy evaluation.
 
 ## [0.22.1] - 2026-11-04
 

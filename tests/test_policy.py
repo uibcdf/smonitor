@@ -1,3 +1,4 @@
+from smonitor.policy import engine as policy_engine
 from smonitor.policy.engine import PolicyEngine
 
 
@@ -57,14 +58,78 @@ def test_reconfiguring_filters_preserves_only_unchanged_rules():
     assert engine.get_filters() == [first, {**second, "rate_limit": "1/3"}]
 
 
-def test_policy_rate_limit_window():
+def test_policy_rate_limit_window(monkeypatch):
+    now = 100.0
+    monkeypatch.setattr(policy_engine, "monotonic", lambda: now)
     engine = PolicyEngine()
-    engine.set_filters([{"when": {"code": "X"}, "rate_limit": "1/2@0.01"}])
+    engine.set_filters([{"when": {"code": "X"}, "rate_limit": "1/2@5"}])
     handlers = [DummyHandler("console")]
     event = {"code": "X"}
-    _, hs1 = engine.apply(event, handlers)
-    _, hs2 = engine.apply(event, handlers)
-    assert hs1 and hs2 == []
+
+    assert engine.apply(event, handlers)[1]
+    now = 105.0
+    assert engine.apply(event, handlers)[1] == []
+    now = 111.0
+    assert engine.apply(event, handlers)[1]
+
+
+def test_rate_limit_prunes_idle_groups_even_if_an_earlier_rule_drops_the_event(monkeypatch):
+    now = 100.0
+    monkeypatch.setattr(policy_engine, "monotonic", lambda: now)
+    engine = PolicyEngine()
+    engine.set_filters(
+        [
+            {"when": {"code": "DROP"}, "drop": True},
+            {"when": {"category": "timed"}, "rate_limit": "1/3@5"},
+            {"when": {"category": "untimed"}, "rate_limit": "1/3"},
+        ]
+    )
+    timed_limit = engine._filters[1][1]
+    handlers = [DummyHandler("console")]
+    expired = {"category": "timed", "message": "idle"}
+    active = {"category": "timed", "message": "active"}
+    untimed = {"category": "untimed", "message": "untimed"}
+    dropped = {"code": "DROP"}
+
+    assert engine.apply(expired, handlers)[1]
+    now = 101.0
+    assert engine.apply(active, handlers)[1]
+    assert engine.apply(untimed, handlers)[1]
+    now = 104.0
+    assert engine.apply(active, handlers)[1] == []
+    now = 105.0
+    assert engine.apply(dropped, handlers)[1] == []
+    assert set(timed_limit.counters) == {"idle", "active"}
+
+    now = 108.0
+    assert engine.apply(dropped, handlers)[1] == []
+    assert set(timed_limit.counters) == set(timed_limit.deadlines) == {"active"}
+    assert engine.apply(active, handlers)[1] == []
+    assert engine.apply(untimed, handlers)[1] == []
+    assert engine.apply(expired, handlers)[1]
+
+
+def test_expiration_follows_earliest_window_across_rules(monkeypatch):
+    now = 100.0
+    monkeypatch.setattr(policy_engine, "monotonic", lambda: now)
+    engine = PolicyEngine()
+    rules = [
+        {"when": {"code": "LONG"}, "rate_limit": "1/2@10"},
+        {"when": {"code": "SHORT"}, "rate_limit": "1/2@2"},
+    ]
+    engine.set_filters(rules)
+    long_limit, short_limit = (limiter for _, limiter in engine._filters)
+    handlers = [DummyHandler("console")]
+    assert engine.apply({"code": "LONG"}, handlers)[1]
+    now = 101.0
+    assert engine.apply({"code": "SHORT"}, handlers)[1]
+
+    now = 104.0
+    assert engine.apply({"code": "OTHER"}, handlers)[1]
+    assert long_limit.counters and not short_limit.counters
+    now = 111.0
+    assert engine.apply({"code": "OTHER"}, handlers)[1]
+    assert not long_limit.counters
 
 
 def test_policy_tags_membership():

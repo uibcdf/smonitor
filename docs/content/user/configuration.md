@@ -57,8 +57,11 @@ FILTERS = [
 
 A `rate_limit` of `keep/total` lets the first `keep` of every `total` matching
 events through to handlers. Each rule counts by code and source, or by message
-for uncoded events. Only events that pass earlier filters reach a rule. An
-optional `@seconds` restarts a group's count after that much inactivity.
+for uncoded events. Only events that pass earlier filters reach a rule. With
+`@seconds`, groups expire after more than that many seconds without reaching
+the rule. The next event reaching policy evaluation clears those counters,
+even if an earlier filter drops it. Events counted and denied by the rate
+limit refresh that group's activity.
 
 `smonitor --validate-config` and `strict_config` flag invalid fractions and windows in
 `_smonitor.py`. In permissive mode, an invalid fraction skips the rate limit
