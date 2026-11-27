@@ -7,6 +7,38 @@ import smonitor
 from smonitor.core.manager import get_manager
 from smonitor.emitters import exceptions as ex_emit
 from smonitor.emitters import logging as log_emit
+from smonitor.handlers.memory import MemoryHandler
+
+
+def test_logging_from_a_handler_does_not_feed_back_into_that_handler():
+    logger = logging.Logger("client.logging", level=logging.WARNING)
+    destination_calls = []
+    native_messages = []
+
+    class NativeHandler(logging.Handler):
+        def emit(self, record):
+            native_messages.append(record.getMessage())
+
+    class LoggingDestination:
+        def handle(self, event, *, profile):
+            destination_calls.append(event["message"])
+            if event["message"] == "outer":
+                logger.warning("nested")
+
+    logger.addHandler(log_emit.SmonitorLoggingHandler())
+    logger.addHandler(NativeHandler())
+    sink = MemoryHandler()
+    smonitor.configure(
+        level="WARNING",
+        handlers=[LoggingDestination(), sink],
+        capture_logging=False,
+    )
+
+    logger.warning("outer")
+
+    assert destination_calls == ["outer"]
+    assert native_messages == ["nested", "outer"]
+    assert [event["message"] for event in sink.events] == ["nested", "outer"]
 
 
 @pytest.mark.parametrize(

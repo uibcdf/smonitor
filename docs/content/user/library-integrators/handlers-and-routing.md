@@ -51,6 +51,11 @@ degradation warning in the manager report. It also issues a Python
 `RuntimeWarning` under ordinary warning filters. A filter that promotes that
 warning to an exception does not interrupt the original `emit()` call.
 
+When a handler or observer emits a diagnostic, dispatch skips callbacks already
+active on that thread. The nested event still follows normal routing and buffer
+retention. This also applies when a handler sends a record through the Python
+logging bridge.
+
 ## Validation checklist
 
 - representative warnings appear once in console;

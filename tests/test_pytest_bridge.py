@@ -12,6 +12,32 @@ from smonitor.pytest_policy import evaluate_pytest_artifact
 pytest_plugins = ["pytester"]
 
 
+def test_nested_emission_skips_only_the_active_observer():
+    observed = []
+    forwarded = []
+
+    def emit_nested(event, *, profile):
+        observed.append(event["message"])
+        if event["message"] == "outer":
+            manager.emit("WARNING", "nested")
+
+    def observe(event, *, profile):
+        forwarded.append(event["message"])
+
+    manager = smonitor.configure(level="WARNING", handlers=[])
+    _add_event_observer(emit_nested)
+    _add_event_observer(observe)
+    try:
+        manager.emit("WARNING", "outer")
+        manager.emit("WARNING", "later")
+    finally:
+        _remove_event_observer(emit_nested)
+        _remove_event_observer(observe)
+
+    assert observed == ["outer", "later"]
+    assert forwarded == ["nested", "outer", "later"]
+
+
 def test_bridge_emits_stable_identity_without_arbitrary_message_or_extra():
     accepted = []
     gaps = []

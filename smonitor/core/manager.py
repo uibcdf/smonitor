@@ -67,6 +67,9 @@ _COALESCED_WARNING_RETRY_FIELDS = (
 # routing, so a test's configure(handlers=[]) cannot detach a pytest bridge.
 _EVENT_OBSERVERS: List[Any] = []
 
+# Dispatch is synchronous. Track the active callback instances on each thread.
+_DISPATCH_LOCAL = threading.local()
+
 
 @dataclass
 class _EmissionReceipt:
@@ -1141,19 +1144,40 @@ class Manager:
             self._counts["errors_total"] += 1
 
         routed_event, target_handlers = self._policy.apply(event, self._handlers)
+        if _EVENT_OBSERVERS or target_handlers:
+            self._dispatch_event(routed_event, target_handlers, capture_extra=policy.extra)
+        self._record_event(routed_event)
+        return event
+
+    def _dispatch_event(
+        self, event: Dict[str, Any], handlers: Iterable[Any], *, capture_extra: bool
+    ) -> None:
+        active = getattr(_DISPATCH_LOCAL, "active", None)
+        if active is None:
+            active = _DISPATCH_LOCAL.active = set()
         for observer in tuple(_EVENT_OBSERVERS):
+            identity = id(observer)
+            if identity in active:
+                continue
+            active.add(identity)
             try:
-                observer(routed_event, profile=self._config.profile)
+                observer(event, profile=self._config.profile)
             except Exception:
                 # A diagnostic observer must never change the library call.
                 pass
-        for handler in target_handlers:
+            finally:
+                active.remove(identity)
+        for handler in handlers:
+            identity = id(handler)
+            if identity in active:
+                continue
+            active.add(identity)
             try:
-                handler.handle(routed_event, profile=self._config.profile)
+                handler.handle(event, profile=self._config.profile)
             except Exception:
                 # Handlers must not raise
                 name = getattr(handler, "name", handler.__class__.__name__)
-                if not policy.extra and type(name) is not str:
+                if not capture_extra and type(name) is not str:
                     name = type(handler).__name__
                 self._handler_errors[name] = self._handler_errors.get(name, 0) + 1
                 threshold = self._config.handler_error_threshold
@@ -1169,14 +1193,13 @@ class Manager:
                     self._runtime_warnings.append(warning_msg)
                     self._degraded_handlers_announced.add(name)
                     try:
-                        warnings.warn(warning_msg, RuntimeWarning, stacklevel=2)
+                        warnings.warn(warning_msg, RuntimeWarning, stacklevel=3)
                     except Exception:
                         # The report retains the warning and failure count even
                         # when a warning filter raises during announcement.
                         pass
-
-        self._record_event(routed_event)
-        return event
+            finally:
+                active.remove(identity)
 
     def _record_event(self, event: Dict[str, Any]) -> None:
         size = self._config.event_buffer_size

@@ -47,6 +47,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Bound duplicate suppression to the latest 1,024 groups. Retired groups
   emit their pending summaries, and a policy that delivers every event skips
   duplicate tracking.
+- Skip recursive delivery into handlers and observers already active on the
+  current thread while retaining nested diagnostics for other destinations.
 
 ## [0.22.1] - 2026-11-04
 

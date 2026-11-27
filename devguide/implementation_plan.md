@@ -79,7 +79,7 @@ Status: **Done**
 
 **H2 — Emitter hardening**
 - Prevent duplicate emissions (warnings/logging).
-- Guard against handler feedback loops.
+- Skip recursive delivery into active handlers and observers. **Done**
 
 **H3 — Handler UX** (Done)
 - Rich console formatting finalized for user/dev/qa (Exceptional visual style implemented).

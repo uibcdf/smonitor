@@ -6,6 +6,40 @@ import smonitor
 from smonitor.handlers.memory import MemoryHandler
 
 
+@pytest.mark.parametrize("fail", [False, True])
+def test_nested_emission_skips_only_the_active_handler(fail):
+    calls = []
+
+    class EmittingHandler:
+        name = "memory"
+        __hash__ = None
+
+        def handle(self, event, *, profile):
+            calls.append(event["message"])
+            if event["message"] == "outer":
+                smonitor.emit("WARNING", "nested")
+                if fail:
+                    raise RuntimeError("handler failed")
+
+    sink = MemoryHandler()
+    manager = smonitor.configure(
+        profile="user",
+        handlers=[EmittingHandler(), sink],
+        event_buffer_size=10,
+        capture_logging=False,
+        capture_warnings=False,
+        handler_error_threshold=0,
+    )
+
+    smonitor.emit("WARNING", "outer")
+    smonitor.emit("WARNING", "later")
+
+    assert calls == ["outer", "later"]
+    assert [event["message"] for event in sink.events] == ["nested", "outer", "later"]
+    assert [event["message"] for event in manager.recent_events()] == ["nested", "outer", "later"]
+    assert manager.report()["handler_errors_total"] == int(fail)
+
+
 def test_handler_errors_counted():
     class BadHandler:
         name = "bad"
@@ -48,8 +82,9 @@ def test_handler_degradation_warning_announced_once():
         handlers=[BadHandler()],
         handler_error_threshold=1,
     )
-    with pytest.warns(RuntimeWarning, match="reached error threshold"):
+    with pytest.warns(RuntimeWarning, match="reached error threshold") as caught:
         smonitor.emit("WARNING", "x")
+    assert caught[0].filename == smonitor.__file__
     smonitor.emit("WARNING", "y")
     report = manager.report()
     msgs = [m for m in report["runtime_warnings"] if "once" in m]
