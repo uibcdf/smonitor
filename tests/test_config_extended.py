@@ -48,6 +48,15 @@ def test_validate_config_detects_handlers_type_and_profile_type():
     assert any("PROFILE qa must be a dict" in e for e in errors)
 
 
+def test_validate_config_identifies_invalid_rate_limits():
+    errors = validate_config(
+        {"FILTERS": [{"rate_limit": "1/3@5"}, {"rate_limit": "1/0"}, {"rate_limit": "1/2@bad"}]}
+    )
+    assert len(errors) == 2
+    assert "FILTERS[1].rate_limit" in errors[0]
+    assert "FILTERS[2].rate_limit" in errors[1]
+
+
 def test_validate_codes_signals_type_and_entry_errors():
     errors = validate_codes_signals(
         codes={

@@ -53,6 +53,17 @@ FILTERS = [
 ]
 ```
 
+## Rate limits
+
+A `rate_limit` of `keep/total` lets the first `keep` of every `total` matching
+events through to handlers. Each rule counts by code and source, or by message
+for uncoded events. Only events that pass earlier filters reach a rule. An
+optional `@seconds` restarts a group's count after that much inactivity.
+
+`smonitor --validate-config` and `strict_config` flag invalid fractions and windows in
+`_smonitor.py`. In permissive mode, an invalid fraction skips the rate limit
+and an invalid window falls back to the plain fraction.
+
 ## Activate catalog templates and contracts
 
 Your runtime catalog should be loaded in `_smonitor.py` so there is a single

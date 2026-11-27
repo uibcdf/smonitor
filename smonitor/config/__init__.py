@@ -4,8 +4,10 @@ import os
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from .._diagnostics import CODES as INTERNAL_CODES
 from ..core.capture import safe_metadata_template
 from ..core.manager import CONFIGURE_PARAMETERS
+from ..policy.engine import _parse_rate_limit
 from .discovery import discover_config
 
 #: Keywords `Manager.configure` accepts that are *not* keys of the `SMONITOR`
@@ -151,8 +153,16 @@ def validate_config(project_cfg: Optional[Dict[str, Any]]) -> list[str]:
         errors.append("PROFILES must be a dict")
     if "ROUTES" in project_cfg and not isinstance(project_cfg["ROUTES"], list):
         errors.append("ROUTES must be a list")
-    if "FILTERS" in project_cfg and not isinstance(project_cfg["FILTERS"], list):
-        errors.append("FILTERS must be a list")
+    if "FILTERS" in project_cfg:
+        filters = project_cfg["FILTERS"]
+        if not isinstance(filters, list):
+            errors.append("FILTERS must be a list")
+        else:
+            for index, rule in enumerate(filters):
+                rate = rule.get("rate_limit") if isinstance(rule, dict) else None
+                if rate not in (None, "") and _parse_rate_limit(rate) is None:
+                    entry = INTERNAL_CODES["SMONITOR-CONFIG-RATE-INVALID"]
+                    errors.append(entry["message"].format(index=index))
     if "CODES" in project_cfg and not isinstance(project_cfg["CODES"], dict):
         errors.append("CODES must be a dict")
     if "SIGNALS" in project_cfg and not isinstance(project_cfg["SIGNALS"], dict):

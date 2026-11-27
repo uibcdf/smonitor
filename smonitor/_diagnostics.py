@@ -21,6 +21,12 @@ CODES = {
         "message": "Diagnostic capture policy or safe metadata is invalid.",
         "user_hint": "Use boolean policy fields and at most 32 bounded primitive metadata fields.",
     },
+    "SMONITOR-CONFIG-RATE-INVALID": {
+        "message": (
+            "FILTERS[{index}].rate_limit requires keep/total with a positive total "
+            "and 0 <= keep <= total. Optional @seconds must be finite and nonnegative."
+        ),
+    },
     "SMONITOR-METADATA-ONLY": {
         "message": "Diagnostic details omitted by capture policy.",
     },

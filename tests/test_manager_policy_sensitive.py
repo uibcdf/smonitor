@@ -76,6 +76,7 @@ def test_policy_rate_limit_bad_window_is_tolerated():
     event = {"code": "X"}
     _, hs = engine.apply(event, [object()])
     assert hs
+    assert engine.apply(event, [object()])[1] == []
 
 
 def test_manager_configure_disable_logging_with_warnings_enabled(monkeypatch):

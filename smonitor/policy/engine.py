@@ -1,17 +1,66 @@
 from __future__ import annotations
 
 import re
+from copy import deepcopy
 from dataclasses import dataclass, field
+from math import isfinite
 from random import random
+from threading import RLock
+from time import time
 from typing import Any, Dict, Iterable, List, Tuple
 
 from ..core.capture import DETAILED, get_capture_policy
 
 
-@dataclass
-class PolicyState:
+def _parse_rate_limit(
+    value: Any, *, tolerate_bad_window: bool = False
+) -> Tuple[int, int, float | None] | None:
+    if not isinstance(value, str):
+        return None
+    ratio, has_window, window = value.partition("@")
+    try:
+        keep, total = map(int, ratio.split("/"))
+    except ValueError:
+        return None
+    if total <= 0 or not 0 <= keep <= total:
+        return None
+
+    window_s = None
+    if has_window:
+        try:
+            window_s = float(window)
+        except ValueError:
+            pass
+        if window_s is None or not isfinite(window_s) or window_s < 0:
+            if not tolerate_bad_window:
+                return None
+            window_s = None
+    return keep, total, window_s
+
+
+@dataclass(slots=True)
+class _RateLimit:
+    keep: int
+    total: int
+    window_s: float | None
     counters: Dict[str, int] = field(default_factory=dict)
     last_seen: Dict[str, float] = field(default_factory=dict)
+
+    def allows(self, event: Dict[str, Any]) -> bool:
+        if self.keep == 0 or self.keep == self.total:
+            return bool(self.keep)
+        if code := event.get("code"):
+            key = f"{code}|{event.get('source')}"
+        else:
+            key = event.get("message") or "__default__"
+        count = self.counters.get(key, 0)
+        if self.window_s is not None:
+            now = time()
+            if now - self.last_seen.get(key, now) > self.window_s:
+                count = 0
+            self.last_seen[key] = now
+        self.counters[key] = (count + 1) % self.total
+        return count < self.keep
 
 
 class PolicyEngine:
@@ -19,42 +68,37 @@ class PolicyEngine:
 
     def __init__(self) -> None:
         self._routes: List[Dict[str, Any]] = []
-        self._filters: List[Dict[str, Any]] = []
-        self._state = PolicyState()
+        self._filters: Tuple[Tuple[Dict[str, Any], _RateLimit | None], ...] = ()
+        self._filter_lock = RLock()
 
     def set_routes(self, routes: List[Dict[str, Any]]) -> None:
         self._routes = routes or []
 
     def set_filters(self, filters: List[Dict[str, Any]]) -> None:
-        self._filters = filters or []
+        rules = deepcopy(filters or [])
+        with self._filter_lock:
+            compiled = []
+            for index, rule in enumerate(rules):
+                if index < len(self._filters) and rule == self._filters[index][0]:
+                    compiled.append(self._filters[index])
+                    continue
+                spec = _parse_rate_limit(rule.get("rate_limit"), tolerate_bad_window=True)
+                compiled.append((rule, _RateLimit(*spec) if spec is not None else None))
+            self._filters = tuple(compiled)
 
     def get_routes(self) -> List[Dict[str, Any]]:
         return list(self._routes)
 
     def get_filters(self) -> List[Dict[str, Any]]:
-        return list(self._filters)
+        return deepcopy([rule for rule, _ in self._filters])
 
     def apply(
         self,
         event: Dict[str, Any],
         handlers: Iterable[Any],
     ) -> Tuple[Dict[str, Any], List[Any]]:
-        # Filters (rate limiting etc.)
-        for rule in self._filters:
-            when = rule.get("when", {})
-            if not self._match(event, when):
-                continue
-            sample = rule.get("sample")
-            if isinstance(sample, (int, float)):
-                if sample <= 0:
-                    return event, []
-                if sample < 1.0 and random() > sample:
-                    return event, []
-            if rule.get("drop") is True:
-                return event, []
-            rate = rule.get("rate_limit")
-            if rate and not self._allow_rate(event, rate):
-                return event, []
+        if self._filters and not self._passes_filters(event):
+            return event, []
 
         # Routing
         allow_transforms = get_capture_policy() == DETAILED
@@ -99,37 +143,22 @@ class PolicyEngine:
                 ]
         return event, target_handlers
 
-    def _allow_rate(self, event: Dict[str, Any], rate: str) -> bool:
-        # rate format: "1/100" or "1/100@seconds" -> allow 1 of each 100 events per key
-        try:
-            window_s = None
-            if "@" in rate:
-                rate, window = rate.split("@", 1)
-                try:
-                    window_s = float(window)
-                except ValueError:
-                    window_s = None
-            keep, total = rate.split("/")
-            keep_n = int(keep)
-            total_n = int(total)
-        except Exception:
-            return True
-        if event.get("code"):
-            key = f"{event.get('code')}|{event.get('source')}"
-        else:
-            key = event.get("message") or "__default__"
-        from time import time
-
-        now = time()
-        if window_s is not None:
-            last = self._state.last_seen.get(key, 0.0)
-            if now - last > window_s:
-                self._state.counters[key] = 0
-            self._state.last_seen[key] = now
-
-        count = self._state.counters.get(key, 0) + 1
-        self._state.counters[key] = count
-        return (count - 1) % total_n < keep_n
+    def _passes_filters(self, event: Dict[str, Any]) -> bool:
+        with self._filter_lock:
+            for rule, limiter in self._filters:
+                if not self._match(event, rule.get("when", {})):
+                    continue
+                sample = rule.get("sample")
+                if isinstance(sample, (int, float)):
+                    if sample <= 0:
+                        return False
+                    if sample < 1.0 and random() > sample:
+                        return False
+                if rule.get("drop") is True:
+                    return False
+                if limiter is not None and not limiter.allows(event):
+                    return False
+        return True
 
     def _match(self, event: Dict[str, Any], when: Dict[str, Any]) -> bool:
         for key, value in when.items():

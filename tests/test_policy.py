@@ -16,13 +16,45 @@ def test_policy_rate_limit():
     _, hs1 = engine.apply(event, handlers)
     assert hs1
 
-    # Second allowed (1/2 -> allow 1 of each 2, so 2nd blocked)
+    # Second blocked
     _, hs2 = engine.apply(event, handlers)
     assert hs2 == []
 
     # Third allowed again
     _, hs3 = engine.apply(event, handlers)
     assert hs3
+
+
+def test_rate_limit_rules_have_independent_counters():
+    engine = PolicyEngine()
+    handlers = [DummyHandler("console")]
+    engine.set_filters(
+        [
+            {"when": {"source": "client.a"}, "rate_limit": "1/2"},
+            {"when": {"code": "DEMO-W001"}, "rate_limit": "1/2"},
+        ]
+    )
+    event = {"source": "client.a", "code": "DEMO-W001"}
+
+    admitted = [bool(engine.apply(event.copy(), handlers)[1]) for _ in range(5)]
+
+    assert admitted == [True, False, False, False, True]
+
+
+def test_reconfiguring_filters_preserves_only_unchanged_rules():
+    engine = PolicyEngine()
+    handlers = [DummyHandler("console")]
+    first = {"when": {"code": "A"}, "rate_limit": "1/2"}
+    second = {"when": {"code": "B"}, "rate_limit": "1/2"}
+    engine.set_filters([first, second])
+    assert engine.apply({"code": "A"}, handlers)[1]
+    assert engine.apply({"code": "B"}, handlers)[1]
+
+    engine.set_filters([first.copy(), {**second, "rate_limit": "1/3"}])
+
+    assert engine.apply({"code": "A"}, handlers)[1] == []
+    assert engine.apply({"code": "B"}, handlers)[1]
+    assert engine.get_filters() == [first, {**second, "rate_limit": "1/3"}]
 
 
 def test_policy_rate_limit_window():

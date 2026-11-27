@@ -37,6 +37,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and hardware hooks run when building a full report.
 - Apply enablement, level and source silence checks before formatting Python
   log records.
+- Track rate limits independently for each filter rule and validate fractions
+  and windows when checking project configuration.
 
 ## [0.22.1] - 2026-11-04
 

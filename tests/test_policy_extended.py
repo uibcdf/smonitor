@@ -1,3 +1,5 @@
+import pytest
+
 from smonitor.policy.engine import PolicyEngine
 
 
@@ -56,10 +58,11 @@ def test_policy_sample_fraction_blocks_when_random_high(monkeypatch):
     assert hs == []
 
 
-def test_policy_invalid_rate_limit_is_tolerated():
+@pytest.mark.parametrize("rate", ["invalid", "1/0", "-1/2"])
+def test_policy_invalid_rate_limit_is_tolerated(rate):
     engine = PolicyEngine()
     handlers = [DummyHandler("console")]
-    engine.set_filters([{"when": {"code": "X"}, "rate_limit": "invalid"}])
+    engine.set_filters([{"when": {"code": "X"}, "rate_limit": rate}])
     _, hs = engine.apply({"code": "X"}, handlers)
     assert hs
 
