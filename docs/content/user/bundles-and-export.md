@@ -74,10 +74,12 @@ Event exports require buffering:
 SMONITOR = {"event_buffer_size": 500}
 ```
 
-Lowering `event_buffer_size` immediately discards the oldest retained events.
-Setting it to `0` clears the buffer and stops retention; raising it later starts
-with an empty buffer. Bundle event summaries and rows share one snapshot of
-retained events. The time and count filters select rows from that snapshot.
+Once the buffer is full, each new event replaces the oldest. Lowering
+`event_buffer_size` immediately discards the oldest retained events. Setting
+it to `0` clears the history, including any event copies in progress at the
+time. Raising it later starts with an empty buffer. Bundle event summaries
+and rows share one snapshot of retained events. The time and count filters
+select rows from that snapshot.
 
 ## Narrow identity bundle for strict consumers
 

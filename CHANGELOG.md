@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Calculate timing percentiles from the latest 1,024 recorded durations per
   function or span. Reports expose the sample count alongside the total count
   and maximum across all recorded durations.
+- Avoid shifting retained events on each write to a full event buffer.
 
 ### Fixed
 
@@ -51,6 +52,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   current thread while retaining nested diagnostics for other destinations.
 - Use one retained-event snapshot for report counts, incident summaries and
   bundle event rows.
+- Keep in-progress event copies out of a buffer that was cleared and restarted.
 
 ## [0.22.1] - 2026-11-04
 

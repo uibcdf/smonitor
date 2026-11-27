@@ -35,6 +35,7 @@ def test_event_buffer_resize_trims_history_and_bundle_immediately():
 
     smonitor.emit("INFO", "e")
     assert [event["message"] for event in manager.recent_events()] == ["d", "e"]
+    assert [event["message"] for event in manager.recent_events(1)] == ["e"]
     manager.configure(event_buffer_size=0)
     assert manager.recent_events() == []
     smonitor.emit("INFO", "not retained")
@@ -42,6 +43,28 @@ def test_event_buffer_resize_trims_history_and_bundle_immediately():
     assert manager.recent_events() == []
     smonitor.emit("INFO", "new")
     assert [event["message"] for event in manager.recent_events()] == ["new"]
+    manager.configure(event_buffer_size=10**30)
+    assert [event["message"] for event in manager.recent_events(10**30)] == ["new"]
+
+
+@pytest.mark.parametrize("clear", [False, True])
+def test_event_buffer_reconfiguration_during_event_copy(clear):
+    manager = smonitor.configure(profile="user", handlers=[], event_buffer_size=4)
+
+    class ResizeDuringCopy:
+        def __deepcopy__(self, memo):
+            if clear:
+                manager.configure(handlers=[], event_buffer_size=0)
+            manager.configure(handlers=[], event_buffer_size=2)
+            manager.emit("WARNING", "recorded after reconfiguration", code="FRESH")
+            return "copied"
+
+    manager.emit(
+        "WARNING", "copy started earlier", code="OUTER", extra={"value": ResizeDuringCopy()}
+    )
+
+    expected = ["FRESH"] if clear else ["FRESH", "OUTER"]
+    assert [event["code"] for event in manager.recent_events()] == expected
 
 
 @pytest.mark.parametrize("as_bundle", [False, True])

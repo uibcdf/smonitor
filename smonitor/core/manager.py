@@ -11,9 +11,13 @@ from array import array
 from collections import OrderedDict, deque
 from contextlib import contextmanager
 from contextvars import ContextVar
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from itertools import islice
+from operator import index
 from pathlib import Path
+from sys import maxsize
 from time import monotonic
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -281,7 +285,9 @@ class Manager:
         self._profiling_lock = threading.RLock()
         self._timings: Dict[str, _TimingSeries] = {}
         self._timeline: deque[Dict[str, Any]] = deque()
-        self._event_buffer: List[Dict[str, Any]] = []
+        self._event_buffer_lock = threading.RLock()
+        self._event_buffer: deque[Dict[str, Any]] = deque(maxlen=0)
+        self._event_buffer_generation = 0
         self._runtime_warnings: List[str] = []
         self._degraded_handlers_announced: set[str] = set()
         self._warning_coalesce_state: OrderedDict[str, Dict[str, Any]] = OrderedDict()
@@ -425,8 +431,10 @@ class Manager:
             if value is not None
         }
         if config_updates:
-            with self._profiling_lock:
+            with self._event_buffer_lock, self._profiling_lock:
                 config = replace(self._config, **config_updates)
+                if event_buffer_size is not None:
+                    self._resize_event_buffer(config.event_buffer_size)
                 if profiling_buffer_size is not None:
                     if profiling_buffer_size <= 0:
                         self._timeline.clear()
@@ -434,8 +442,6 @@ class Manager:
                         while len(self._timeline) > profiling_buffer_size:
                             self._timeline.popleft()
                 self._config = config
-            if event_buffer_size is not None:
-                self._resize_event_buffer()
         with self._catalog_lock:
             if codes is not None:
                 self._codes = codes
@@ -1202,27 +1208,41 @@ class Manager:
                 active.remove(identity)
 
     def _record_event(self, event: Dict[str, Any]) -> None:
-        size = self._config.event_buffer_size
-        if size <= 0:
+        if not self._event_buffer.maxlen:
             return
-        from copy import deepcopy
+        with self._event_buffer_lock:
+            if not self._event_buffer.maxlen:
+                return
+            generation = self._event_buffer_generation
 
-        self._event_buffer.append(deepcopy(event))
-        self._resize_event_buffer()
+        # Copy outside the lock because event payloads can define copy hooks.
+        retained = deepcopy(event)
+        with self._event_buffer_lock:
+            if generation == self._event_buffer_generation:
+                self._event_buffer.append(retained)
 
-    def _resize_event_buffer(self) -> None:
-        size = self._config.event_buffer_size
-        if size <= 0:
-            self._event_buffer.clear()
-        elif len(self._event_buffer) > size:
-            del self._event_buffer[:-size]
+    def _resize_event_buffer(self, size: int) -> None:
+        size = min(max(0, size), maxsize)
+        if size == self._event_buffer.maxlen:
+            return
+        if size == 0:
+            # In-flight copies belong to the history being cleared.
+            self._event_buffer_generation += 1
+            self._event_buffer = deque(maxlen=0)
+        else:
+            self._event_buffer = deque(self._event_buffer, maxlen=size)
 
     def recent_events(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
-        if limit is None:
-            return list(self._event_buffer)
-        if limit <= 0:
-            return []
-        return list(self._event_buffer[-limit:])
+        if limit is not None:
+            if limit <= 0:
+                return []
+            limit = index(limit)
+        with self._event_buffer_lock:
+            if limit is None or limit >= len(self._event_buffer):
+                return list(self._event_buffer)
+            events = list(islice(reversed(self._event_buffer), limit))
+        events.reverse()
+        return events
 
     def _timeline_for_export(self) -> List[Dict[str, Any]]:
         with self._profiling_lock:
@@ -1437,8 +1457,6 @@ class Manager:
 
     def get_providers(self) -> Dict[str, Dict[str, Any]]:
         """Return detached provider declarations and unapplied recommendations."""
-        from copy import deepcopy
-
         with self._catalog_lock:
             return deepcopy(self._providers)
 
