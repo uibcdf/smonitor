@@ -27,10 +27,17 @@ from ._html_index import (
     _run_links,
 )
 from ._html_report import _Redactions
-from ._sentinel_receive import _MAX_SNAPSHOT_BYTES, _read_bytes, _receive_bytes, _valid_key
+from ._sentinel_receive import (
+    _DAY_NS,
+    _MAX_SNAPSHOT_BYTES,
+    _decode_json,
+    _read_bytes,
+    _receive_bytes,
+    _valid_key,
+)
 
-_DAY_NS = 86_400 * 1_000_000_000
 _TOKEN_PATTERN = re.compile(rb"[A-Za-z0-9_-]{32,128}\Z")
+_WRITER_NAME = re.compile(r"[a-z0-9][a-z0-9_]{0,31}\Z")
 _RECEIVE_STATUS = {
     "SMONITOR-BUNDLE-RECEIVE-BUSY": HTTPStatus.CONFLICT,
     "SMONITOR-BUNDLE-RECEIVE-REVISION": HTTPStatus.CONFLICT,
@@ -147,6 +154,24 @@ def _writer_credential(path):
     return b"Bearer " + key
 
 
+def _writer_credentials(path):
+    try:
+        entries = _decode_json(_read_bytes(Path(path), 16 * 1024))
+        if not isinstance(entries, dict) or len(entries) > 64:
+            raise ValueError
+        keys = {}
+        for producer, value in entries.items():
+            if not _WRITER_NAME.fullmatch(producer) or not isinstance(value, str):
+                raise ValueError
+            token = value.encode("ascii")
+            if not _TOKEN_PATTERN.fullmatch(token) or token in keys.values():
+                raise ValueError
+            keys[producer] = token
+    except (OSError, ValueError, RecursionError) as error:
+        raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-WRITERS") from error
+    return keys
+
+
 def serve_history(
     directory,
     reference,
@@ -154,11 +179,14 @@ def serve_history(
     *,
     include_event_files=False,
     writer_token_file=None,
+    writers_file=None,
     visible_days=None,
 ):
     """Watch saved snapshots from a private URL on IPv4 loopback."""
     authorization = _writer_credential(writer_token_file)
-    receiving = authorization is not None
+    if writers_file is not None:
+        _writer_credentials(writers_file)
+    receiving = writers_file is not None or authorization is not None
     if receiving:
         try:
             Path(directory).mkdir(parents=True, exist_ok=True)
@@ -243,11 +271,24 @@ def serve_history(
             ):
                 self._reply(HTTPStatus.NOT_FOUND, HTTPStatus.NOT_FOUND.phrase)
                 return
+            run, revision_text = parts[2:]
+            try:
+                expected = authorization
+                if writers_file is not None:
+                    producer, separator, name = run.partition("--")
+                    token = _writer_credentials(writers_file).get(producer)
+                    expected = b"Bearer " + token if separator and name and token else None
+            except BundleRenderError as error:
+                self._reply(HTTPStatus.SERVICE_UNAVAILABLE, _diagnostic(error))
+                return
             headers = self.headers.get_all("Authorization", [])
-            if len(headers) != 1 or not compare_digest(headers[0].encode("latin-1"), authorization):
+            if (
+                expected is None
+                or len(headers) != 1
+                or not compare_digest(headers[0].encode("latin-1"), expected)
+            ):
                 self._reply(HTTPStatus.UNAUTHORIZED, HTTPStatus.UNAUTHORIZED.phrase)
                 return
-            run, revision_text = parts[2:]
             revision = int(revision_text) if _decimal(revision_text, 16) else 0
             if not _valid_key(run, revision):
                 self._reply(

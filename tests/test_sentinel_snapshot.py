@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 
@@ -357,3 +358,55 @@ def test_receive_serializes_writers_and_preserves_a_receipt_after_write_error(
     assert destination.read_bytes() == before and not list(folder.glob(".incoming-*"))
     assert _receive(monkeypatch, source, inbox, revision=2) == 0
     assert json.loads(destination.read_text(encoding="utf-8"))["revision"] == 2
+
+
+def test_prune_plans_then_removes_expired_receipts_and_preserves_the_revision_floor(
+    tmp_path, monkeypatch, capsys
+):
+    from smonitor import _sentinel_receive
+
+    source = _prepare(monkeypatch, tmp_path / "snapshot.json")
+    inbox = tmp_path / "runs"
+    assert _receive(monkeypatch, source, inbox, run="old", revision=2) == 0
+    assert _receive(monkeypatch, source, inbox, run="fresh") == 0
+    capsys.readouterr()
+    old = inbox / "run-old" / "bundle.json"
+    recent = inbox / "run-fresh" / "bundle.json"
+    stamp = old.stat().st_mtime_ns - 2 * _sentinel_receive._DAY_NS
+    os.utime(old, ns=(stamp, stamp))
+    saved = old.read_bytes()
+    assert _command(monkeypatch, "prune", inbox, "--older-than-days", 1) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert plan == {
+        "eligible": [{"run": "old", "revision": 2, "bytes": len(saved)}],
+        "removed": [],
+        "skipped": [],
+    }
+    assert old.read_bytes() == saved and not (old.parent / ".retired-revision").exists()
+    with _sentinel_receive._run_lock(old.parent / ".receive-lock"):
+        blocked = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "smonitor.cli",
+                "prune",
+                str(inbox),
+                "--older-than-days",
+                "1",
+                "--apply",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert blocked.returncode == 2
+        assert json.loads(blocked.stdout)["skipped"] == [
+            {"run": "old", "reason": "SMONITOR-BUNDLE-RECEIVE-BUSY"}
+        ]
+    assert _command(monkeypatch, "prune", inbox, "--older-than-days", 1, "--apply") == 0
+    assert json.loads(capsys.readouterr().out)["removed"] == plan["eligible"]
+    assert not old.exists() and recent.is_file()
+    assert _receive(monkeypatch, source, inbox, run="old", revision=2) == 2
+    assert "SMONITOR-BUNDLE-RECEIVE-REVISION" in capsys.readouterr().err and not old.exists()
+    assert _receive(monkeypatch, source, inbox, run="old", revision=3) == 0
+    assert json.loads(old.read_text())["revision"] == 3

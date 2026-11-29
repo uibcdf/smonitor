@@ -65,6 +65,12 @@ def _parse_args() -> argparse.Namespace:
     receive_parser.add_argument(
         "--revision", required=True, type=int, help="Positive revision number"
     )
+    prune_parser = subparsers.add_parser(
+        "prune", help="Plan the cleanup of expired Sentinel receipts"
+    )
+    prune_parser.add_argument("directory", help="Local receiving directory")
+    prune_parser.add_argument("--older-than-days", type=int, required=True)
+    prune_parser.add_argument("--apply", action="store_true", help="Remove the eligible receipts")
     render_parser = subparsers.add_parser(
         "render", help="Render a saved bundle or Sentinel snapshot"
     )
@@ -95,9 +101,13 @@ def _parse_args() -> argparse.Namespace:
         action="store_true",
         help="Use separate events.jsonl files from the run folders",
     )
-    history_parser.add_argument(
+    writer_options = history_parser.add_mutually_exclusive_group()
+    writer_options.add_argument(
         "--receive-token-file",
         help="Enable local snapshot PUT requests with a separate writer token",
+    )
+    writer_options.add_argument(
+        "--writers-file", help="Enable writes with scoped producer tokens in a JSON file"
     )
     history_parser.add_argument(
         "--visible-days",
@@ -134,17 +144,32 @@ def _parse_args() -> argparse.Namespace:
     if args.command == "history" and args.serve is not None and not 0 <= args.serve <= 65535:
         history_parser.error("--serve requires a port between 0 and 65535")
     if args.command == "history":
-        if args.serve is None and (
-            args.receive_token_file is not None or args.visible_days is not None
+        if args.serve is None and any(
+            value is not None
+            for value in (args.receive_token_file, args.writers_file, args.visible_days)
         ):
-            history_parser.error("--receive-token-file and --visible-days require --serve")
+            history_parser.error("Writer and visibility options require --serve")
         if args.visible_days is not None and args.visible_days < 1:
             history_parser.error("--visible-days requires a positive number of days")
+    if args.command == "prune" and args.older_than_days < 1:
+        prune_parser.error("--older-than-days requires a positive number of days")
     return args
 
 
 def main() -> int:
     args = _parse_args()
+    if args.command == "prune":
+        from smonitor._diagnostics import BundleRenderError
+        from smonitor._sentinel_receive import prune_history
+
+        try:
+            result = prune_history(args.directory, days=args.older_than_days, apply=args.apply)
+        except BundleRenderError as error:
+            print(f"[{error.code}] {error}", file=sys.stderr)
+            return 2
+        print(json.dumps(result, indent=2))
+        return 2 if result["skipped"] else 0
+
     if args.command == "receive":
         from smonitor._diagnostics import BundleRenderError
         from smonitor._sentinel_receive import receive_snapshot
@@ -212,6 +237,7 @@ def main() -> int:
                     args.serve,
                     include_event_files=args.include_event_files,
                     writer_token_file=args.receive_token_file,
+                    writers_file=args.writers_file,
                     visible_days=args.visible_days,
                 )
                 return 0

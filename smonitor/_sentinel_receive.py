@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from errno import EACCES, EAGAIN, EDEADLK
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from time import time_ns
 
 from ._diagnostics import BundleRenderError
 from ._sentinel_snapshot import _bounded_count, _valid_snapshot
@@ -17,6 +18,8 @@ from .bundle import _SENTINEL_RECEIPT_SCHEMA
 _MAX_SNAPSHOT_BYTES = 64 * 1024
 _MAX_RECEIPT_BYTES = _MAX_SNAPSHOT_BYTES + 512
 _RUN_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
+_DAY_NS = 86_400 * 1_000_000_000
+_RETIRED = ".retired-revision"
 
 
 def _valid_key(run, revision):
@@ -108,6 +111,68 @@ def _write_receipt(destination, receipt):
             temporary.unlink(missing_ok=True)
 
 
+def _stored_receipt(path, run):
+    record = _decode_json(_read_bytes(path, _MAX_RECEIPT_BYTES))
+    _receipt_snapshot(record)
+    if record["run"] != run:
+        raise ValueError
+    return record
+
+
+def _retired_revision(marker):
+    if marker.is_symlink():
+        raise ValueError
+    if not marker.exists():
+        return 0
+    revision = _decode_json(_read_bytes(marker, 32))
+    if not _bounded_count(revision):
+        raise ValueError
+    return revision
+
+
+def prune_history(directory, *, days, apply=False):
+    """Plan or remove expired receipts while preserving their revision floor."""
+    result = {"eligible": [], "removed": [], "skipped": []}
+    cutoff = time_ns() - days * _DAY_NS
+    try:
+        folders = sorted(Path(directory).iterdir())
+    except OSError as error:
+        raise BundleRenderError("SMONITOR-BUNDLE-PRUNE-STORAGE") from error
+    for folder in folders:
+        if not folder.name.startswith("run-") or not _RUN_NAME.fullmatch(folder.name[4:]):
+            continue
+        run = folder.name[4:]
+        path = folder / "bundle.json"
+        try:
+            if folder.is_symlink() or path.is_symlink():
+                raise ValueError
+            if not path.is_file() or path.stat().st_mtime_ns >= cutoff:
+                continue
+            if not apply:
+                result["eligible"].append(_prune_entry(path, run))
+                continue
+            with _run_lock(folder / ".receive-lock"):
+                if not path.is_file() or path.stat().st_mtime_ns >= cutoff:
+                    continue
+                entry = _prune_entry(path, run)
+                marker = folder / _RETIRED
+                result["eligible"].append(entry)
+                revision = max(entry["revision"], _retired_revision(marker))
+                _write_receipt(marker, revision)
+                path.unlink()
+                result["removed"].append(entry)
+        except BundleRenderError as error:
+            result["skipped"].append({"run": run, "reason": error.code})
+        except (OSError, ValueError, RecursionError):
+            result["skipped"].append({"run": run, "reason": "SMONITOR-BUNDLE-PRUNE-STORAGE"})
+    return result
+
+
+def _prune_entry(path, run):
+    receipt = _stored_receipt(path, run)
+    return {"run": run, "revision": receipt["revision"], "bytes": path.stat().st_size}
+
+
 def receive_snapshot(source, directory, *, run, revision):
     """Validate and atomically store the latest explicit revision for one local run."""
     if not _valid_key(run, revision):
@@ -141,14 +206,13 @@ def _receive_bytes(raw, directory, *, run, revision):
             if destination.is_symlink():
                 raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-STORAGE")
             if destination.exists():
-                previous = _decode_json(_read_bytes(destination, _MAX_RECEIPT_BYTES))
-                old_snapshot = _receipt_snapshot(previous)
-                if previous["run"] != run:
-                    raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-STORAGE")
-                if revision == previous["revision"] and snapshot == old_snapshot:
+                previous = _stored_receipt(destination, run)
+                if revision == previous["revision"] and snapshot == previous["snapshot"]:
                     return destination
                 if revision <= previous["revision"]:
                     raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-REVISION")
+            elif revision <= _retired_revision(folder / _RETIRED):
+                raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-REVISION")
             _write_receipt(
                 destination,
                 {

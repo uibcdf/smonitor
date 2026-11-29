@@ -147,3 +147,26 @@ def test_visibility_window_expires_reference_links_without_rewriting_receipts(
         assert _upload(request, "reference", 2)[0] == 204
         assert request("GET", _READER + "run-run-reference.html")[0] == 200
         assert request("GET", _READER + "compare-run-current.html")[0] == 200
+
+
+def test_team_writer_namespaces_and_revocation(team_history, tmp_path):
+    inbox, serve = team_history
+    registry = tmp_path / "writers.json"
+    key_a, key_b = "a" * 43, "b" * 43
+    registry.write_text(json.dumps({"alpha": key_a, "beta": key_b}))
+    with serve(writer_token_file=None, writers_file=registry) as request:
+        assert _upload(request, "alpha--analysis", token=f"Bearer {key_a}")[0] == 204
+        assert _upload(request, "beta--analysis", token=f"Bearer {key_b}")[0] == 204
+        assert _upload(request, "beta--analysis", 2, token=f"Bearer {key_a}")[0] == 401
+        assert _upload(request, "unscoped", token=f"Bearer {key_a}")[0] == 401
+        partial = registry.with_suffix(".tmp")
+        partial.write_text(json.dumps({"beta": key_b}))
+        partial.replace(registry)
+        assert _upload(request, "alpha--analysis", 2, token=f"Bearer {key_a}")[0] == 401
+        assert _upload(request, "beta--analysis", 2, token=f"Bearer {key_b}")[0] == 204
+        assert request("GET", _READER)[0] == 200
+        registry.write_text('{"alpha":"invalid"}')
+        assert _upload(request, "beta--analysis", 3, token=f"Bearer {key_b}")[0] == 503
+        assert request("GET", _READER)[0] == 200
+    assert json.loads((inbox / "run-alpha--analysis" / "bundle.json").read_text())["revision"] == 1
+    assert json.loads((inbox / "run-beta--analysis" / "bundle.json").read_text())["revision"] == 2

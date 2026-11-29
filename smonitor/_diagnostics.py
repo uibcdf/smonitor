@@ -103,6 +103,14 @@ CODES = {
         "message": "The Sentinel writer token file is invalid or unavailable.",
         "user_hint": "Supply a local file with one random URL-safe token of 32–128 characters.",
     },
+    "SMONITOR-BUNDLE-RECEIVE-WRITERS": {
+        "message": "The Sentinel writer registry is invalid or unavailable.",
+        "user_hint": "Use a local JSON object mapping producer identifiers to distinct random URL-safe tokens.",
+    },
+    "SMONITOR-BUNDLE-PRUNE-STORAGE": {
+        "message": "The Sentinel receipt is unavailable or could not be checked for cleanup.",
+        "user_hint": "Use the writable local receiving directory with valid Sentinel receipts.",
+    },
     "SMONITOR-BUNDLE-TEAM-RECEIPT": {
         "message": "The team history requires a validated receipt for run {run}.",
         "user_hint": "Use smonitor receive to populate the team history with prepared snapshots.",

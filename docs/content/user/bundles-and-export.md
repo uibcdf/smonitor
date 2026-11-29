@@ -203,6 +203,25 @@ and its direct report or comparison links. If the reference expires, the
 remaining runs can still be inspected. The window governs visibility through
 this server. Manage on-disk retention separately in the receiving directory.
 
+### Scope writers and plan cleanup
+
+Use `--writers-file writers.json` in place of the single writer token to limit
+writes by producer. The private JSON file maps lower-case producer identifiers
+to distinct random URL-safe tokens. Use letters, digits, or underscores in the
+producer identifiers. The upload path is `PUT /receive/<producer>--<run>/<revision>`.
+Remove an entry by atomically replacing the registry file to revoke that token
+for subsequent uploads. An empty object revokes all writers.
+
+```bash
+smonitor prune team-runs --older-than-days 7
+smonitor prune team-runs --older-than-days 7 --apply
+```
+
+The first command reports eligible validated receipts and their sizes. The
+second rechecks their age under the run lock and removes the eligible receipt
+files. It keeps each retired revision number so a delayed retry cannot restore
+that revision. The JSON result lists removed and skipped receipts.
+
 ## Privacy controls
 
 - `--drop-extra` removes the event's `extra` payload. It also omits values
