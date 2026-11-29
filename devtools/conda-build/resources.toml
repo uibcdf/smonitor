@@ -9,6 +9,7 @@ required_paths = [
   "site-packages/smonitor/_html_index.py",
   "site-packages/smonitor/_html_report.py",
   "site-packages/smonitor/_html_server.py",
+  "site-packages/smonitor/_sentinel_receive.py",
   "site-packages/smonitor/_sentinel_snapshot.py",
   "site-packages/smonitor/profiling.py",
   "site-packages/smonitor/_call_observation.py",

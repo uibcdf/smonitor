@@ -95,6 +95,26 @@ CODES = {
         "message": "The Sentinel snapshot selection contains invalid identifiers or too many entries.",
         "user_hint": "Select at most 128 diagnostic codes and 128 function or span names.",
     },
+    "SMONITOR-BUNDLE-RECEIVE-INPUT": {
+        "message": "The input is not a valid Sentinel exchange snapshot of at most 64 KiB.",
+        "user_hint": "Use the JSON file produced by smonitor prepare-share.",
+    },
+    "SMONITOR-BUNDLE-RECEIVE-KEY": {
+        "message": "The Sentinel run identifier or revision is invalid.",
+        "user_hint": "Use a lower-case run identifier and a positive integer revision.",
+    },
+    "SMONITOR-BUNDLE-RECEIVE-REVISION": {
+        "message": "The snapshot would replace a newer revision or change an existing revision.",
+        "user_hint": "Retry the same revision with identical data or use a higher revision for an update.",
+    },
+    "SMONITOR-BUNDLE-RECEIVE-BUSY": {
+        "message": "Another process is receiving a snapshot for this run.",
+        "user_hint": "Retry the same submission once the current receive finishes.",
+    },
+    "SMONITOR-BUNDLE-RECEIVE-STORAGE": {
+        "message": "The snapshot could not be stored in the selected local history.",
+        "user_hint": "Use a writable history directory with valid Sentinel receipts.",
+    },
     "SMONITOR-PROVIDER-INVALID": {
         "message": "Provider diagnostic declarations are invalid.",
         "user_hint": "Validate the provider's CODES and SIGNALS before registration.",

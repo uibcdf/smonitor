@@ -1,0 +1,149 @@
+"""Receive explicit Sentinel snapshots into a local history."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from contextlib import contextmanager
+from errno import EACCES, EAGAIN, EDEADLK
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from ._diagnostics import BundleRenderError
+from ._sentinel_snapshot import _bounded_count, _valid_snapshot
+from .bundle import _SENTINEL_RECEIPT_SCHEMA
+
+_MAX_SNAPSHOT_BYTES = 64 * 1024
+_MAX_RECEIPT_BYTES = _MAX_SNAPSHOT_BYTES + 512
+_RUN_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
+
+
+def _valid_key(run, revision):
+    return (
+        isinstance(run, str)
+        and _RUN_NAME.fullmatch(run) is not None
+        and bool(_bounded_count(revision))
+    )
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError
+        result[key] = value
+    return result
+
+
+def _read_json(path, limit):
+    if not path.is_file():
+        raise ValueError
+    with path.open("rb") as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
+
+
+def _receipt_snapshot(receipt):
+    if (
+        not isinstance(receipt, dict)
+        or receipt.keys() != {"schema", "run", "revision", "snapshot"}
+        or receipt["schema"] != _SENTINEL_RECEIPT_SCHEMA
+        or not _valid_key(receipt["run"], receipt["revision"])
+        or not _valid_snapshot(receipt["snapshot"])
+    ):
+        raise ValueError
+    return receipt["snapshot"]
+
+
+@contextmanager
+def _run_lock(path):
+    if path.is_symlink():
+        raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-STORAGE")
+    with path.open("a+b") as stream:
+        fd = stream.fileno()
+        try:
+            if os.name == "nt":
+                from msvcrt import LK_NBLCK, LK_UNLCK, locking
+
+                stream.seek(0)
+                locking(fd, LK_NBLCK, 1)
+            else:
+                from fcntl import LOCK_EX, LOCK_NB, LOCK_UN, flock
+
+                flock(fd, LOCK_EX | LOCK_NB)
+        except OSError as error:
+            if error.errno in {EACCES, EAGAIN, EDEADLK}:
+                raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-BUSY") from error
+            raise
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                locking(fd, LK_UNLCK, 1)
+            else:
+                flock(fd, LOCK_UN)
+
+
+def _write_receipt(destination, receipt):
+    payload = json.dumps(receipt, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    temporary = None
+    try:
+        with NamedTemporaryFile(
+            dir=destination.parent, prefix=".incoming-", delete=False
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(payload.encode("ascii") + b"\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        temporary.replace(destination)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def receive_snapshot(source, directory, *, run, revision):
+    """Validate and atomically store the latest explicit revision for one local run."""
+    if not _valid_key(run, revision):
+        raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-KEY")
+    try:
+        snapshot = _read_json(Path(source), _MAX_SNAPSHOT_BYTES)
+    except (OSError, ValueError, RecursionError) as error:
+        raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-INPUT") from error
+    if not _valid_snapshot(snapshot):
+        raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-INPUT")
+
+    folder = Path(directory) / f"run-{run}"
+    destination = folder / "bundle.json"
+    try:
+        if folder.is_symlink():
+            raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-STORAGE")
+        folder.mkdir(parents=True, exist_ok=True)
+        with _run_lock(folder / ".receive-lock"):
+            if destination.is_symlink():
+                raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-STORAGE")
+            if destination.exists():
+                previous = _read_json(destination, _MAX_RECEIPT_BYTES)
+                old_snapshot = _receipt_snapshot(previous)
+                if previous["run"] != run:
+                    raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-STORAGE")
+                if revision == previous["revision"] and snapshot == old_snapshot:
+                    return destination
+                if revision <= previous["revision"]:
+                    raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-REVISION")
+            _write_receipt(
+                destination,
+                {
+                    "schema": _SENTINEL_RECEIPT_SCHEMA,
+                    "run": run,
+                    "revision": revision,
+                    "snapshot": snapshot,
+                },
+            )
+    except BundleRenderError:
+        raise
+    except (OSError, ValueError, RecursionError) as error:
+        raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-STORAGE") from error
+    return destination

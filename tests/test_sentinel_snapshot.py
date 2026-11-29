@@ -1,5 +1,8 @@
 import json
+import subprocess
 import sys
+
+import pytest
 
 from smonitor import cli
 
@@ -39,6 +42,40 @@ def _rich_bundle(path, *, errors=2, redactions=()):
 def _command(monkeypatch, *args):
     monkeypatch.setattr(sys, "argv", ["smonitor", *map(str, args)])
     return cli.main()
+
+
+def _prepare(monkeypatch, path, *, errors=2):
+    rich = _rich_bundle(path.with_suffix(".rich.json"), errors=errors)
+    assert (
+        _command(
+            monkeypatch,
+            "prepare-share",
+            rich,
+            "--out",
+            path,
+            "--allow-code",
+            "DEMO-E001",
+            "--allow-timing",
+            "trajectory.fit",
+            "--include-environment",
+        )
+        == 0
+    )
+    return path
+
+
+def _receive(monkeypatch, source, directory, *, run="analysis", revision=1):
+    return _command(
+        monkeypatch,
+        "receive",
+        source,
+        "--into",
+        directory,
+        "--run",
+        run,
+        "--revision",
+        revision,
+    )
 
 
 def test_prepare_share_contains_only_explicit_snapshot_fields(tmp_path, monkeypatch):
@@ -207,3 +244,111 @@ def test_shared_history_retains_zero_and_marks_unselected_counts(tmp_path, monke
         )
         == 2
     )
+
+
+def test_receive_keeps_one_run_and_rejects_stale_or_conflicting_revisions(
+    tmp_path, monkeypatch, capsys
+):
+    first = _prepare(monkeypatch, tmp_path / "first.json", errors=0)
+    update = _prepare(monkeypatch, tmp_path / "update.json")
+    inbox = tmp_path / "team"
+    destination = inbox / "run-analysis" / "bundle.json"
+    assert _receive(monkeypatch, first, inbox) == 0
+    first_stat = destination.stat()
+    first.write_text(json.dumps(json.loads(first.read_text(encoding="utf-8"))), encoding="utf-8")
+    assert _receive(monkeypatch, first, inbox) == 0
+    assert (destination.stat().st_ino, destination.stat().st_mtime_ns) == (
+        first_stat.st_ino,
+        first_stat.st_mtime_ns,
+    )
+    assert _receive(monkeypatch, update, inbox, revision=2) == 0
+    current = destination.read_bytes()
+    assert json.loads(current)["revision"] == 2
+    assert list(inbox.glob("*/bundle.json")) == [destination]
+    for revision in (1, 2):
+        assert _receive(monkeypatch, first, inbox, revision=revision) == 2
+        assert "SMONITOR-BUNDLE-RECEIVE-REVISION" in capsys.readouterr().err
+        assert destination.read_bytes() == current
+
+    output = tmp_path / "report"
+    assert (
+        _command(monkeypatch, "history", inbox, "--reference", "run-analysis", "--out", output) == 0
+    )
+    report = (output / "run-1.html").read_text(encoding="utf-8")
+    assert "Sentinel snapshot" in report and "DEMO-E001" in report
+    assert "<dt>Errors</dt><dd>2</dd>" in report
+
+
+@pytest.mark.parametrize(
+    "invalid", ["rich", "oversize", "unknown-field", "duplicate", "masked-code"]
+)
+def test_receive_rejects_invalid_payload_before_creating_a_history(
+    tmp_path, monkeypatch, capsys, invalid
+):
+    source = _prepare(monkeypatch, tmp_path / "valid.json")
+    raw = source.read_text(encoding="utf-8")
+    if invalid == "rich":
+        raw = source.with_suffix(".rich.json").read_text(encoding="utf-8")
+    elif invalid == "oversize":
+        raw += " " * 65536
+    elif invalid == "duplicate":
+        raw = raw.replace('"report": {', '"report": {}, "report": {', 1)
+    else:
+        payload = json.loads(raw)
+        if invalid == "unknown-field":
+            payload["report"]["timings"]["trajectory.fit"]["source"] = "/private/path"
+        else:
+            payload["redactions"]["redact_fields"] = ["code"]
+        raw = json.dumps(payload)
+    source.write_text(raw, encoding="utf-8")
+    inbox = tmp_path / "inbox"
+    assert _receive(monkeypatch, source, inbox) == 2
+    error = capsys.readouterr().err
+    assert "SMONITOR-BUNDLE-RECEIVE-INPUT" in error and "/private/path" not in error
+    assert not inbox.exists()
+
+
+def test_receive_serializes_writers_and_preserves_a_receipt_after_write_error(
+    tmp_path, monkeypatch, capsys
+):
+    from smonitor import _sentinel_receive
+
+    source = _prepare(monkeypatch, tmp_path / "snapshot.json")
+    inbox = tmp_path / "team"
+    assert _receive(monkeypatch, source, inbox, run="../outside") == 2
+    assert "SMONITOR-BUNDLE-RECEIVE-KEY" in capsys.readouterr().err and not inbox.exists()
+    assert _receive(monkeypatch, source, inbox) == 0
+    folder = inbox / "run-analysis"
+    destination = folder / "bundle.json"
+    before = destination.read_bytes()
+    with _sentinel_receive._run_lock(folder / ".receive-lock"):
+        blocked = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "smonitor.cli",
+                "receive",
+                str(source),
+                "--into",
+                str(inbox),
+                "--run",
+                "analysis",
+                "--revision",
+                "2",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    assert blocked.returncode == 2 and "SMONITOR-BUNDLE-RECEIVE-BUSY" in blocked.stderr
+
+    def interrupt(_):
+        raise OSError("simulated write failure")
+
+    with monkeypatch.context() as context:
+        context.setattr(_sentinel_receive.os, "fsync", interrupt)
+        assert _receive(monkeypatch, source, inbox, revision=2) == 2
+    assert "SMONITOR-BUNDLE-RECEIVE-STORAGE" in capsys.readouterr().err
+    assert destination.read_bytes() == before and not list(folder.glob(".incoming-*"))
+    assert _receive(monkeypatch, source, inbox, revision=2) == 0
+    assert json.loads(destination.read_text(encoding="utf-8"))["revision"] == 2

@@ -13,6 +13,7 @@ from pathlib import Path
 
 from ._diagnostics import BundleRenderError
 from .bundle import (
+    _SENTINEL_RECEIPT_SCHEMA,
     _SENTINEL_SNAPSHOT_SCHEMA,
     _SENTINEL_SNAPSHOT_SCHEMA_PREFIX,
     _load_bundle,
@@ -370,6 +371,13 @@ def _load_inputs(bundle_path, events_path, *, include_event_file=False):
     except (OSError, ValueError, RecursionError) as error:
         raise BundleRenderError("SMONITOR-BUNDLE-RENDER-INVALID") from error
 
+    if bundle.get("schema") == _SENTINEL_RECEIPT_SCHEMA:
+        from ._sentinel_receive import _receipt_snapshot
+
+        try:
+            bundle = _receipt_snapshot(bundle)
+        except ValueError as error:
+            raise BundleRenderError("SMONITOR-BUNDLE-RENDER-INVALID") from error
     events = bundle.get("events", [])
     schema = bundle.get("schema")
     if isinstance(schema, str) and schema.startswith(_SENTINEL_SNAPSHOT_SCHEMA_PREFIX):

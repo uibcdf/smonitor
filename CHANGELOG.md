@@ -28,6 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Reuse validated summaries of unchanged runs when refreshing the Sentinel index.
 - Prepare limited Sentinel snapshots for team review with selected diagnostic
   counts, profiling entries, and optional coarse runtime metadata.
+- Receive validated Sentinel snapshots locally with idempotent run revisions.
 - Select identity bundle events by correlation ID for comparing attempts in a
   shared event buffer. Comparison output identifies correlation-scoped coverage.
 

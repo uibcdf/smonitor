@@ -157,6 +157,24 @@ time for review. Use `render --previous` or `history` to compare the selected
 counts and timings. Their comparison shows missing counts separately from
 observed zeros.
 
+### Receive a snapshot into a local history
+
+```bash
+smonitor receive snapshot.json --into team-runs --run analysis-01 --revision 1
+smonitor history team-runs --reference run-analysis-01 --serve
+```
+
+`receive` validates the compact exchange schema and accepts snapshots up to
+64 KiB. Choose a stable lower-case run identifier using letters, digits,
+hyphens, and underscores. The command saves the receipt in the `run-` folder
+matching that identifier. Use a higher positive revision for the next
+checkpoint, even when the captures have the same export time.
+
+Retrying the current revision with identical data preserves the existing
+receipt. Older revisions and conflicting data at the same revision are
+rejected. The receiver serializes writes for each run and replaces its receipt
+atomically. Use an operator-owned local receiving directory.
+
 ## Privacy controls
 
 - `--drop-extra` removes the event's `extra` payload. It also omits values

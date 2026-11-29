@@ -56,6 +56,15 @@ def _parse_args() -> argparse.Namespace:
     share_parser.add_argument(
         "--include-environment", action="store_true", help="Include coarse runtime metadata"
     )
+    receive_parser = subparsers.add_parser(
+        "receive", help="Store a validated Sentinel snapshot in a local history"
+    )
+    receive_parser.add_argument("snapshot", help="Path from prepare-share")
+    receive_parser.add_argument("--into", required=True, help="Local receiving directory")
+    receive_parser.add_argument("--run", required=True, help="Stable lower-case run identifier")
+    receive_parser.add_argument(
+        "--revision", required=True, type=int, help="Positive revision number"
+    )
     render_parser = subparsers.add_parser(
         "render", help="Render a saved bundle or Sentinel snapshot"
     )
@@ -120,6 +129,18 @@ def _parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = _parse_args()
+    if args.command == "receive":
+        from smonitor._diagnostics import BundleRenderError
+        from smonitor._sentinel_receive import receive_snapshot
+
+        try:
+            path = receive_snapshot(args.snapshot, args.into, run=args.run, revision=args.revision)
+        except BundleRenderError as error:
+            print(f"[{error.code}] {error}", file=sys.stderr)
+            return 2
+        print(path)
+        return 0
+
     if args.command == "prepare-share":
         from smonitor._diagnostics import BundleRenderError
         from smonitor._sentinel_snapshot import prepare_snapshot

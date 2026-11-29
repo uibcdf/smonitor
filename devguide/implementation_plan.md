@@ -453,6 +453,7 @@ Phase 2 — Navigable report with short history:
 
 Phase 3 — Optional remote web service (sentinel-style):
 - Prepare local exchange snapshots with explicit diagnostic and profiling selections.
+- Receive validated snapshots in a local history with one latest revision per run.
 - backend ingests bundles (opt-in only).
 - team UI provides filters by `code`, version, and environment.
 - include guided diagnostics interpretation and remediation playbooks.
