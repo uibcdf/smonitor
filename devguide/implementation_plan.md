@@ -1,5 +1,25 @@
 # smonitor Developer Guide — Implementation Plan
 
+## Sentinel adoption plan
+
+The goal is to help users recover from common failures and give maintainers
+enough evidence to verify the repair and catch its return. Use the editable
+installations in `MolI_dev@3.14` for the following deliveries.
+
+| Delivery | Evidence to close it |
+| --- | --- |
+| 0. Consolidate Sentinel | Capture the export fix, offline and live guidance, and JSON command in focused commits. Validate the candidate with the bundle, CLI, Sentinel, and documentation checks. Record the remaining integration scope separately. |
+| 1. Guided notebook recovery | Start with MolSysMT's invalid distance cutoff and a repeatable optional-dependency case in a fresh JupyterLab kernel. Use library-owned guidance. A teammate follows the visible action and verifies the corrected result. Record time to the first useful action and to verified recovery, plus the diagnostic evidence for the selected attempt. |
+| 2. Cross-library regression checks | Run representative MolSysSuite cases with Pytest Receptor and the diagnostic identity baseline. Demonstrate a clean run, a new diagnostic, and an incomplete capture as distinct outcomes. Keep the test result and the diagnostic comparison separately available. |
+| 3. Profiling of a known regression | Compare the same workload with and without a controlled slowdown. Sentinel should locate the affected span against a saved reference and show P95 with sample counts. Check ordinary workload overhead with capture on and off, and verify that both runs produce the same scientific output. |
+| 4. MolSys-AI recovery | Consume guidance during a real tool invocation and connect it to the failed attempt. The caller supplies the approved scientific parameter and authorizes the retry. Verify the corrected result independently and include a control with incomplete or redacted evidence. |
+
+Deliveries 2 and 3 can use the same notebook evidence once there is a
+reproducible workflow. Delivery 4 uses the provider-owned guidance and
+verified retry from delivery 1. Keep capture explicit and selectors
+redaction-aware. The established release qualification gates apply when
+preparing public artifacts.
+
 ## Next development steps
 
 The [2026-11-28 development checkpoint](README.md#development-checkpoint-2026-11-28)
@@ -42,6 +62,44 @@ successful runs produced identical output bytes. The median paired wall-time
 increase was 21.9 ms, and peak process RSS was about 299 MiB in both modes.
 Individual exports took 2.8–4.4 ms. A separate invalid-cutoff run retained
 `MSM-ERR-ARG-001` in its terminal bundle.
+
+The guided contact-map pilot repeated the 512-structure workload in
+`MolI_dev@3.14`. It matched `MSM-ERR-ARG-001` with the recorded
+`get_contacts` source, the `threshold` argument, and a time dimension before
+showing the MolSysMT distance-cutoff guidance. An explicit `0.8 nm` cutoff
+produced the same contact map as the `8 angstroms` reference in five repeated
+pairs. The Sentinel comparison recorded one matching incident in the failed
+capture and zero in the corrected capture. The pilot used a local rule and
+an explicitly supplied cutoff. The median export took 4.4 ms across ten
+captures. The median interpretation took 0.10 ms across five matches and
+measures only the pilot rule. A human diagnosis time remains to be measured.
+
+The offline renderer now accepts a local guidance file. The documented
+MolSysMT rule tells the reader to use the distance cutoff from their analysis
+protocol. In the repeated pilot, Sentinel linked to the rule under the
+failed run. The corrected run and a control that redacted the argument
+showed no rule. [Render guidance from a local rule file](../docs/content/user/bundles-and-export.md#add-diagnostic-guidance-to-a-report).
+
+The same guidance file is available in offline and live histories. The live
+server loads it at startup and matches rules for the requested run or
+comparison. In a loopback probe with 96 entries copied from the same two
+pilot captures, enabling guidance produced the same index and ETag. Thirty
+conditional polls in each mode returned empty 304 responses. Median combined
+client/server CPU time was 3.95 ms without guidance and 3.86 ms with it.
+
+`smonitor guidance` exposes the same matches and redaction-aware evidence
+coverage as JSON. A consumer pilot in `MolI_dev@3.14` selected the contact-map
+rule from the failed capture, reran with a cutoff supplied by the protocol,
+and verified the resulting array against the reference. All five attempts
+matched the reference over 512 structures. The corrected captures had zero
+matching diagnostics and the redacted control returned no guidance. The
+median CLI invocation took 130 ms over ten calls including interpreter
+startup. [JSON output and coverage](../docs/content/user/audit-cli.md#query-diagnostic-guidance-as-json).
+
+The first rich export failed because the retained argument was a Pint
+quantity. JSON bundle summaries and event rows now use the file handler's
+text fallback for values without a native JSON representation. Redactions
+are applied before serialization.
 
 The viewer probe repeated the four pilot bundles to make histories of 4, 32,
 and 96 runs. At 96 runs, reusing compact run summaries reduced median CPU time
