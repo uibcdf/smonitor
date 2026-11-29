@@ -5,6 +5,44 @@ GitHub issue mappings and recovery status.
 
 This folder collects developer documentation for `smonitor`.
 
+## Development checkpoint (2026-11-28)
+
+Private Forgejo `main` is the development line. The runtime work recorded
+here is integrated through [`4201be6`](https://git.uibcdf.org/MolI/smonitor/commit/4201be63513c13d9859b1a78c1a43fa8a5a8e655).
+This checkpoint also receives the [Forgejo report workflow](https://git.uibcdf.org/MolI/smonitor/commit/760d411e9d9abd1a0e0825f0146e76d5271c2d50)
+and the [development dependency on Rich 15 or newer](https://git.uibcdf.org/MolI/smonitor/commit/d59a4f1a9c38efb37fb15a0265c97a703b880e30).
+The 0.23.0 publication receipts below establish the public baseline.
+
+### Work integrated since 0.23.0
+
+| Area | Integrated work | Record |
+| --- | --- | --- |
+| Support and CLI | Use one selected project configuration, redact copied fields throughout bundles, and compare rich or identity bundles. Identity selection can scope a comparison to one correlation ID. | [CLI and redaction](https://git.uibcdf.org/MolI/smonitor/commit/428b4224c5ce6534b9c0bc6975ce66f0475319ff), [identity comparison](https://git.uibcdf.org/MolI/smonitor/commit/2d19efdece6dadb5587fed3698e468f7a5e2b9de), [correlation selection](https://git.uibcdf.org/MolI/smonitor/commit/44b144df08a29a17dd81d1ceb9522d2dccbb4aff) |
+| Runtime cost | Reduce work on ordinary synchronous signals and check whether a Python log record is admitted before formatting it. | [Signal path](https://git.uibcdf.org/MolI/smonitor/commit/af73c3ced4f5b32f6e301a8c1c929af9563988ea), [logging bridge](https://git.uibcdf.org/MolI/smonitor/commit/879a12cab2fbe4719e6982ad227f40de71b0cbe3) |
+| Profiling and capture | Apply timeline limits on reconfiguration, use up to 1,024 samples per timing key, and export timelines directly. Redundant-conversion telemetry honors enablement and capture restrictions. | [Timeline limits](https://git.uibcdf.org/MolI/smonitor/commit/44ec1769c61e82b0658ce94d68c47eb8a8f41b59), [timing samples](https://git.uibcdf.org/MolI/smonitor/commit/07d95fecdf06413e92a4083f160c886febb7cc78), [timeline export](https://git.uibcdf.org/MolI/smonitor/commit/3add4814600e123ffd536daa7ef7a00535fced6f), [conversion capture](https://git.uibcdf.org/MolI/smonitor/commit/9bbffdf7b6d8cf68f855cb8af9da495caa6bb98d) |
+| Noise control | Validate rate limits, isolate their counters by rule, and expire idle groups. Keep error escalation visible, limit duplicate tracking to the latest 1,024 groups, and deliver pending summaries for retired groups. | [Rate rules](https://git.uibcdf.org/MolI/smonitor/commit/8000ddba69bb008d3b5996ccca22b789320b61c0), [rate expiry](https://git.uibcdf.org/MolI/smonitor/commit/bf092a2bece682f1aa2e1a2a760e6167559982f1), [escalation #38](https://git.uibcdf.org/MolI/smonitor/issues/38), [warning expiry #39](https://git.uibcdf.org/MolI/smonitor/issues/39), [duplicate bounds #40](https://git.uibcdf.org/MolI/smonitor/issues/40) |
+| Dispatch and retained events | Skip active callbacks during nested delivery on the same thread. Use one snapshot for the report and bundle rows and keep steady-state writes to a full buffer constant-time. | [Dispatch #41](https://git.uibcdf.org/MolI/smonitor/issues/41), [retained history #42](https://git.uibcdf.org/MolI/smonitor/issues/42) |
+| Startup | Load UUID, hashing, and platform inspection when first used. Median import CPU fell from 59.1 to 54.0 ms in 13 fresh Python 3.14.10 processes per revision with warmed bytecode and a build-version fixture. | [Project C slice #43](https://git.uibcdf.org/MolI/smonitor/issues/43) |
+
+### Direction and validation
+
+The next deliverable is Project B's offline HTML renderer for one existing
+bundle. Follow the [next development steps](implementation_plan.md#next-development-steps)
+for the first render slice, the collective Pytest Receptor evidence gap, and
+the next measured startup changes.
+
+Use `MolI_dev@3.14` for local development checks. This checkpoint passed 328
+selected tests under Python 3.14.10, including the collective integration,
+along with Ruff and the developer-guide index checks. The
+[collective evidence pack](collective_evidence_pack.md) records the tested
+source, inputs and commands.
+
+Complete validation and Ixtlilton CI remain deferred. Record the full
+applicable checks on the exact candidate when an Ixtlilton turn becomes
+available. The current workflow calls `policy-v1.5.4` and the suite-policy
+upgrade is tracked by SMonitor. [MolI validation #69](https://git.uibcdf.org/MolI/MolI/issues/69) ·
+[SMonitor policy adoption #1](https://git.uibcdf.org/MolI/smonitor/issues/1)
+
 ## Recommended Reading Order
 0) `../SPEC_SMONITOR.md` — Product scope, architecture, and roadmap decisions.
 1) `architecture.md` — High-level architecture and goals.
@@ -29,10 +67,10 @@ This folder collects developer documentation for `smonitor`.
 These documents track implementation details. Product-level decisions and
 historical context live in `SPEC_SMONITOR.md`.
 
-## Current Status (Checkpoint)
-- **Public release status:** [latest stable GitHub Release](https://github.com/uibcdf/smonitor/releases/latest).
-  The latest verified publication at this checkpoint is **0.23.0**
-  (2026-11-10): explicit provider binding, corrected executable signal examples,
+## Verified releases and historical milestones
+- **Public 0.23.0 qualification (2026-11-10).** The
+  [release](https://github.com/uibcdf/smonitor/releases/tag/0.23.0) includes
+  explicit provider binding, corrected executable signal examples,
   opt-in selected-call observation and Linux process-family/resource observation.
   All twelve source and twelve installed cells pass. Existing diagnostics
   support Python 3.11–3.14; the new call backend requires GIL-enabled CPython
@@ -100,7 +138,8 @@ historical context live in `SPEC_SMONITOR.md`.
   MolSysSuite's registered synchronizer owns delivery.
 
 ## Operational Stabilization Plan (Toward 1.0.0)
-1. Extended stabilization window (until diagnostic operability closure): only bugfixes, hardening, docs/test corrections, and pre-1.0 diagnostic operability work explicitly tracked in `implementation_plan.md`.
+1. Track stabilization fixes and the selected advances of Projects B and C in
+   [the implementation plan](implementation_plan.md#next-development-steps).
 2. Weekly operation loop:
    - review CI failures in SMonitor and integrated libraries,
    - review recurring incident codes/signals,
@@ -122,10 +161,8 @@ historical context live in `SPEC_SMONITOR.md`.
 - Keep coverage >=90% while prioritizing correctness/contract stability over percentage gains.
 - Keep branch-rate >=92% in CI as stabilization floor.
 - Final consistency sweep across `README`, `SPEC`, `devguide`, and Sphinx docs.
-- Complete the pre-1.0 diagnostic operability plan:
-  - validate the now-complete operability stack together in at least one real support/CI workflow,
-  - keep docs/standards/user guides synchronized while the feature set stabilizes.
-- Post-1.0 roadmap preparation: opt-in telemetry client and Sentinel integration.
+- Refresh candidate-specific operability evidence using the collective workflow.
+- Keep docs, standards and user guides synchronized as the feature set stabilizes.
 
 ## Version 1.0 Emphasis
 - Operational stability and compatibility are release blockers.
@@ -157,20 +194,20 @@ Pre-`1.0.0` stabilization should only be considered closed when all of the follo
    - real usage does not reveal new design-level issues.
 
 ## Historical implementation checkpoint
-- The current pre-1.0 profiling/diagnostics checkpoint includes: structured `extra_factory` signal context, `timings_by_tag`, opt-in slow-signal events, and profile-aware truncation in human-readable handlers.
+- This profiling and diagnostics checkpoint included structured `extra_factory` signal context, `timings_by_tag`, opt-in slow-signal events, and profile-aware truncation in human-readable handlers.
 - Integration helpers now include a canonical `context_extra(...)` builder for common structured diagnostic fields.
 - `report()` and bundle exports now expose triage-oriented summaries for event codes, categories, and recent slow-signal activity.
 - Optional coalescing for repeated transient warnings is now available via `warning_coalesce_window_s`.
 - Machine-oriented JSON output now includes a normalized payload section for stable cross-library QA ingestion.
 - Retry and causal metadata now have canonical fields in `context_extra(...)`, normalized JSON output, and coalesced warning summary events.
-- The current pre-1.0 focus is no longer only observation: it is to complete the diagnostic operability plan before `1.0.0` so SMonitor feels decisively useful for developers, QAs, users, and automation agents.
 - Runtime identifiers are now explicit and tested: managers generate stable opaque `run_id` and `session_id` values by default, allow explicit overrides, and expose them for bundle/report correlation workflows.
 - Incident classification and decision metadata are now canonical in `context_extra(...)` and promoted through normalized JSON payloads.
 - Structured `evidence` is now first-class in canonical payloads for support and CI triage.
 - Duplicate-policy noise reduction is now available by incident fingerprint via `duplicate_policy`.
 - Local bundle comparison is now available through `compare_bundles(...)` and `smonitor compare ...`, including new/disappeared/recurrent fingerprint summaries and count deltas.
 - Events and JSON exports now carry an explicit `human_summary` block alongside the normalized machine payload so support handoff stays readable without weakening agent determinism.
-- Full local operational validation has been rerun after these additions and is green:
+- The March 2026 implementation checkpoint recorded passing local validation
+  with these commands:
   - `ruff check .`
   - `PYTHONPATH=. pytest -q`
   - `PYTHONPATH=. pytest -q --cov-config=.coveragerc --cov=smonitor --cov-report=term --cov-report=xml`

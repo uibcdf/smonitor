@@ -1,5 +1,32 @@
 # smonitor Developer Guide — Implementation Plan
 
+## Next development steps
+
+The [2026-11-28 development checkpoint](README.md#development-checkpoint-2026-11-28)
+records the integrated runtime changes and the current validation boundary.
+The versioned milestones below retain their historical dates.
+
+1. **Deliver Project B's first local report.** Add
+   `smonitor render bundle.json --out report.html` for an existing rich bundle.
+   Render summary counts, grouped incidents, available hints and chronological
+   event rows. Label retained events and exported rows separately. Use the
+   redacted values present in the input, escape displayed text, and load
+   the renderer only from the render command. Check complete, limited,
+   redacted and summary-only bundles in `MolI_dev@3.14`.
+2. **Extend the collective evidence.** Keep the fresh-import error-path test
+   and exercise the same workflow with the Pytest Receptor bridge attached.
+   Require the `ARG-ERR-VAL-001` identity for the invalid quantity and verify
+   the corrected call succeeds. Record the result in the
+   [collective evidence pack](collective_evidence_pack.md).
+3. **Continue Project C with a measured import slice.** Profile the shared
+   `pathlib` imports across the eager module graph and check the effect on
+   public annotations before changing their load order.
+
+Complete validation and release qualification use the exact candidate once
+an Ixtlilton turn is available. The workflow-policy upgrade has its own
+tracking issue. [MolI #69](https://git.uibcdf.org/MolI/MolI/issues/69) ·
+[SMonitor #1](https://git.uibcdf.org/MolI/smonitor/issues/1)
+
 ## Phase 0 — Scaffold
 - Create package layout: `core/`, `emitters/`, `handlers/`, `config/`.
 - Add empty `__init__.py` in each subpackage.
@@ -362,18 +389,19 @@ Constraints:
 - remote mode must enforce redaction, access control, and retention policy.
 
 Target window:
-- static report MVP after 1.0.0;
+- advance the first static report during stabilization while complete
+  Ixtlilton validation is deferred;
 - optional hosted aggregation considered on the path to 2.0.0.
 
 Implementation design (agreed baseline):
 
 Phase 1 — Immediate static local HTML (no server):
-- generate `smonitor_report.html` at end of test/diagnostics execution.
+- render a standalone HTML file from an existing diagnostics bundle.
 - minimum report content:
-  - global summary (`failed`/`warn`/`error`);
-  - incidents table (`code`, `source`, `hint`, `triage_key`);
+  - warning and error totals, retained events, and exported event rows;
+  - incidents table with available codes, sources, hints and fingerprints;
   - recurrence grouping;
-  - links to traceback/context sections.
+  - chronological event rows with the fields available in the bundle.
 - usage model:
   - local: open file directly;
   - CI: upload as artifact.
@@ -398,8 +426,7 @@ Architecture decision:
 - remote server remains an optional layer for teams needing centralization.
 
 MVP command-line target:
-- add command in the spirit of:
-  - `smonitor report --from smonitor_bundle --html out/report.html`
+- `smonitor render bundle.json --out report.html`
 - same data source for local and CI workflows.
 - keep implementation lightweight (simple template + minimal JavaScript, no heavy frontend stack).
 

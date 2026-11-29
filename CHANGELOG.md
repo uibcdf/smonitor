@@ -56,6 +56,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   bundle event rows.
 - Keep in-progress event copies out of a buffer that was cleared and restarted.
 
+## [0.23.0] - 2026-11-10
+
+### Added
+
+- `smonitor.integrations.bind_provider()` resolves a package root once for
+  repeated catalog emissions and preserves application-owned policy (#63).
+- `smonitor.profiling.observe_calls()` records bounded counts and optional wall
+  and thread CPU timings for selected synchronous Python and native calls on
+  GIL-enabled CPython 3.12–3.14 (#65).
+- On Linux, `smonitor.profiling.observe_process_family()` samples CPU and memory
+  use for an owned descendant process and its family. `linux_resource_snapshot()`
+  reports resource capacity, pressure, and visible cgroup controls (#66).
+
+### Fixed
+
+- Quick-start and integration examples use the supported `@smonitor.signal`
+  syntax and run as part of the test suite (#64).
+
 ## [0.22.1] - 2026-11-04
 
 ### Fixed
