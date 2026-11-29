@@ -205,6 +205,9 @@ smonitor --check
 smonitor --check --check-event '{"level":"WARNING","message":"check event"}'
 smonitor export --out smonitor_bundle --max-events 500
 smonitor compare current_bundle.json previous_bundle.json --format markdown
+smonitor render bundle.json --out report.html
+smonitor history reports --reference 2026-11-26 --out sentinel-history
+smonitor history reports --reference 2026-11-26 --serve
 ```
 
 For opt-in pytest QA, install `smonitor[pytest]` and inspect Pytest Receptor's

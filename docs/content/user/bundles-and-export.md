@@ -22,6 +22,115 @@ Bundle comparisons focus on triage changes between runs:
 - code-count deltas,
 - slow-signal deltas.
 
+## Offline HTML reports
+
+Render an existing single-file rich bundle and open the HTML file in a regular browser.
+
+```bash
+smonitor render bundle.json --out report.html
+```
+
+For a directory export, pass the event file from the same export to include the timeline.
+
+```bash
+smonitor render smonitor_bundle/bundle.json --events smonitor_bundle/events.jsonl --out report.html
+```
+
+Omit `--events` to render a directory export's summary by itself. Use a fresh directory
+when exporting rows for a report. An appended `events.jsonl` can include rows from earlier
+exports, while the retained counts describe the snapshot in `bundle.json`.
+
+The report shows warnings, errors, retained events, and the number of exported rows
+separately. Incident groups use the available coded fingerprints and hints. Exported
+event rows are ordered by timestamp, with undated rows at the end. Bundles exported
+with a row limit or without rows still show their available incident summaries.
+
+`render` creates a standalone file and requires a new output path. It uses the values
+and redaction settings in the bundle. Review the resulting HTML before sharing it.
+
+### Compare saved runs in Sentinel
+
+Supply the current and previous rich bundles to open their local comparison in a browser.
+
+```bash
+smonitor render current.json --previous previous.json --out sentinel.html
+```
+
+Search by code, source, or fingerprint and filter for new, recurrent, or
+previous-only incident groups. The comparison uses retained fingerprint counts
+and shows groups with a diagnostic code available in either bundle. Each run
+also has its own incident summary and exported event rows. For directory
+exports, select their separate rows with `--events` and `--previous-events`.
+
+The profiling table ranks functions and spans by the current P95 per call in
+milliseconds. It shows the previous P95 and the samples used out of recorded
+calls when those fields are available. Compare the same workloads to interpret
+timing changes.
+
+Both run views apply the combined redaction settings. Fingerprint redaction
+suppresses the incident comparison, and source redaction hides named profiling
+entries. The generated viewer opens directly from disk with its data and
+filters available offline.
+
+### Index saved runs in Sentinel
+
+Store each run in its own folder with a `bundle.json` file. For example, a
+folder of exports can contain `reports/2026-11-26/bundle.json` and
+`reports/2026-11-28/bundle.json`. Use the reference folder's name when
+generating the index.
+
+```bash
+smonitor history reports --reference 2026-11-26 --out sentinel-history
+```
+
+Open `sentinel-history/index.html`. The index orders runs by export date and
+lists warning and error totals, retained events, and profiling availability.
+Each run links to its details and each non-reference run links to a comparison
+with the selected reference. The relative links work when moving the result
+directory as a whole.
+
+Filter the history by all or part of a diagnostic code. Each matching run shows
+its retained count, including when the export has no individual event rows.
+The filter reports how many runs have unavailable counts and respects the
+history's combined redactions.
+
+Open **Profiling history** and choose a function or span to review its P95,
+change from the reference, and sample count out of recorded calls. The panel
+shows every saved run and marks unavailable values with a dash. Use matching
+workloads when interpreting changes. Source redaction hides named profiling
+entries across the history.
+
+Pass `--include-event-files` to use adjacent `events.jsonl` files for runs with
+no embedded rows. Use it with event files from the same export as each
+`bundle.json`. The history applies the combined redactions from all snapshots
+to its reports and comparisons. A new output directory keeps earlier generated
+histories available and leaves the source bundles in place.
+
+### Watch saved runs locally
+
+```bash
+smonitor history reports --reference 2026-11-26 --serve
+```
+
+Open the URL printed by the command. The index checks for changes every five
+seconds while visible and retains the code filter and selected profiling entry
+when available. Run and comparison links keep pointing at the same folders as
+new runs appear. Add a completed run by moving its export folder into `reports`
+after writing the bundle and its optional event file.
+
+While the bundles stay the same, an index refresh only checks file metadata.
+To update a run in place from an instrumented workflow, export a single-file
+bundle to a temporary path on the same filesystem and atomically replace that
+run's `bundle.json`. Export at useful workflow checkpoints and on completion.
+For progress snapshots, `export_bundle(..., include_events=False)` keeps the
+diagnostic and profiling summaries. The final export can include a bounded
+set of event rows through `max_events`.
+
+The command listens on `127.0.0.1`, uses a private URL for the session, and
+renders reports from saved bundles. Keep that URL private. Pass a port after
+`--serve` to choose it explicitly. Stop the server with Ctrl+C. The offline
+`--out` mode remains available when you need files to open or transfer later.
+
 ## Privacy controls
 
 - `--drop-extra` removes the event's `extra` payload. It also omits values

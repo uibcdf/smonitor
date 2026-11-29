@@ -6,19 +6,40 @@ The [2026-11-28 development checkpoint](README.md#development-checkpoint-2026-11
 records the integrated runtime changes and the current validation boundary.
 The versioned milestones below retain their historical dates.
 
-1. **Deliver Project B's first local report.** Add
-   `smonitor render bundle.json --out report.html` for an existing rich bundle.
-   Render summary counts, grouped incidents, available hints and chronological
-   event rows. Label retained events and exported rows separately. Use the
-   redacted values present in the input, escape displayed text, and load
-   the renderer only from the render command. Check complete, limited,
-   redacted and summary-only bundles in `MolI_dev@3.14`.
-2. **Extend the collective evidence.** Keep the fresh-import error-path test
+Project B's [first local HTML report](../docs/content/user/bundles-and-export.md#offline-html-reports)
+is implemented. It shows retained and exported counts separately, groups coded
+incidents, and orders exported rows by timestamp. A directory export can include
+its separate event file through `--events`.
+
+Project B's [local Sentinel viewer](../docs/content/user/bundles-and-export.md#compare-saved-runs-in-sentinel)
+compares two rich bundles in a standalone HTML file. It supports incident
+search and filtering, links to both run views, and shows recorded P95 timings.
+The [local history index](../docs/content/user/bundles-and-export.md#index-saved-runs-in-sentinel)
+links saved run folders to their reports and comparisons with a selected reference.
+It filters runs by retained diagnostic code counts, including summary-only exports.
+The profiling panel follows one function or span across runs and shows each
+P95, change from the reference, and sample coverage.
+Its [local browser mode](../docs/content/user/bundles-and-export.md#watch-saved-runs-locally)
+refreshes the index as saved snapshots arrive. Unchanged polls use file metadata
+and conditional responses. A MolSysSuite development pilot
+used the dialanine demo and the MolSysMT contact map. An invalid cutoff produced
+eight `MSM-ERR-ARG-001` events, and a corrected cutoff produced none. Both runs
+recorded eight contact-call samples and two viewer samples for inspection.
+
+In a live pilot, the same dialanine flow updated one run at three explicit
+checkpoints. The browser retained its run link as the contact-call sample
+count advanced to two and a captured error remained in the run's audit.
+Two summary exports and the final bounded export took 6.6–9.0 ms each on
+Linux/Python 3.14.10. A 30-request loopback probe of the three saved bundles
+reduced combined client/server CPU time from 469 to 43 ms for unchanged polls.
+The conditional responses had empty bodies.
+
+1. **Extend the collective evidence.** Keep the fresh-import error-path test
    and exercise the same workflow with the Pytest Receptor bridge attached.
    Require the `ARG-ERR-VAL-001` identity for the invalid quantity and verify
    the corrected call succeeds. Record the result in the
    [collective evidence pack](collective_evidence_pack.md).
-3. **Continue Project C with a measured import slice.** Profile the shared
+2. **Continue Project C with a measured import slice.** Profile the shared
    `pathlib` imports across the eager module graph and check the effect on
    public annotations before changing their load order.
 
@@ -407,10 +428,13 @@ Phase 1 — Immediate static local HTML (no server):
   - CI: upload as artifact.
 
 Phase 2 — Navigable report with short history:
-- keep per-run snapshots under `reports/<timestamp>/`.
-- provide an index HTML with comparison:
-  - current run vs previous run.
-- use for regression/recurrence visibility between runs.
+- Generate a local comparison page for two explicitly selected snapshots.
+- Search retained incident groups, inspect both runs, and review their P95 timings.
+- Index per-run snapshots stored under `reports/<timestamp>/`.
+- Locate retained diagnostic codes across saved runs and show matching counts.
+- Follow a function or span across saved runs with P95, reference deltas, and sample counts.
+- Watch the saved-run index on loopback and retain stable run links as snapshots arrive.
+- Revalidate unchanged snapshots through file metadata and update a run from explicit checkpoints.
 
 Phase 3 — Optional remote web service (sentinel-style):
 - backend ingests bundles (opt-in only).

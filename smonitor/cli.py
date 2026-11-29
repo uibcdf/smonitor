@@ -39,6 +39,32 @@ def _parse_args() -> argparse.Namespace:
     compare_parser.add_argument("current")
     compare_parser.add_argument("previous")
     compare_parser.add_argument("--format", choices=["json", "markdown"], default="json")
+    render_parser = subparsers.add_parser("render", help="Render a rich bundle as an HTML report")
+    render_parser.add_argument("bundle", help="Path to the bundle JSON file")
+    render_parser.add_argument("--out", required=True, help="Path for the new HTML file")
+    render_parser.add_argument(
+        "--events", help="Path to the separate events.jsonl from this export"
+    )
+    render_parser.add_argument("--previous", help="Previous rich bundle for a run comparison")
+    render_parser.add_argument("--previous-events", help="Separate events.jsonl for --previous")
+    history_parser = subparsers.add_parser("history", help="View a local history of rich bundles")
+    history_parser.add_argument("directory", help="Directory containing run folders")
+    history_parser.add_argument("--reference", required=True, help="Reference run folder name")
+    history_mode = history_parser.add_mutually_exclusive_group(required=True)
+    history_mode.add_argument("--out", help="Directory for the offline HTML history")
+    history_mode.add_argument(
+        "--serve",
+        nargs="?",
+        const=0,
+        type=int,
+        metavar="PORT",
+        help="Watch saved runs from a local browser (default port: automatic)",
+    )
+    history_parser.add_argument(
+        "--include-event-files",
+        action="store_true",
+        help="Use separate events.jsonl files from the run folders",
+    )
     pytest_check = subparsers.add_parser(
         "pytest-check", help="Evaluate opt-in diagnostic policy on a receptor artifact"
     )
@@ -63,11 +89,69 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--check-code", default=None)
     parser.add_argument("--check-source", default="smonitor.cli")
     parser.add_argument("--check-event", default=None, help="JSON event override for check")
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.command == "render" and args.previous_events is not None and args.previous is None:
+        render_parser.error("--previous-events requires --previous")
+    if args.command == "history" and args.serve is not None and not 0 <= args.serve <= 65535:
+        history_parser.error("--serve requires a port between 0 and 65535")
+    return args
 
 
 def main() -> int:
     args = _parse_args()
+    if args.command == "render":
+        from smonitor._diagnostics import BundleRenderError
+
+        try:
+            if args.previous is None:
+                from smonitor._html_report import render_bundle
+
+                path = render_bundle(args.bundle, args.out, events_path=args.events)
+            else:
+                from smonitor._html_history import render_comparison
+
+                path = render_comparison(
+                    args.bundle,
+                    args.previous,
+                    args.out,
+                    events_path=args.events,
+                    previous_events_path=args.previous_events,
+                )
+        except BundleRenderError as error:
+            print(f"[{error.code}] {error}", file=sys.stderr)
+            return 2
+        print(path)
+        return 0
+
+    if args.command == "history":
+        from smonitor._diagnostics import BundleRenderError
+
+        try:
+            if args.serve is not None:
+                from smonitor._html_server import serve_history
+
+                serve_history(
+                    args.directory,
+                    args.reference,
+                    args.serve,
+                    include_event_files=args.include_event_files,
+                )
+                return 0
+
+            from smonitor._html_index import render_history
+
+            path = render_history(
+                args.directory,
+                args.reference,
+                args.out,
+                include_event_files=args.include_event_files,
+            )
+        except BundleRenderError as error:
+            print(f"[{error.code}] {error}", file=sys.stderr)
+            return 2
+        print(path)
+        return 0
+
     if args.command == "compare":
         from smonitor._diagnostics import BundleComparisonError
 

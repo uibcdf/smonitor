@@ -1,0 +1,271 @@
+"""Build the standalone Sentinel view of two saved runs."""
+
+from __future__ import annotations
+
+from sys import float_info
+
+from ._html_report import (
+    _cards,
+    _count,
+    _html,
+    _load_inputs,
+    _mapping,
+    _page,
+    _Redactions,
+    _run_sections,
+    _run_view,
+    _table,
+    _write_document,
+)
+from .bundle import _identity_deltas
+
+_PROFILING_NAMES_HIDDEN = "Source redaction hides named profiling entries."
+
+_HISTORY_STYLE = """
+  main { max-width: 86rem; }
+  .run-pair { display: grid; gap: .75rem; margin: 1rem 0;
+              grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); }
+  .run-pair div { background: white; border: 1px solid #c9d5e5; border-radius: .75rem;
+                  padding: .85rem 1rem; }
+  .run-pair dd { font-size: 1rem; }
+  nav { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; }
+  nav a { color: #193e70; background: #e5edfa; padding: .45rem .85rem; border-radius: .5rem;
+          font-weight: 600; text-underline-offset: .18em; }
+  nav a:hover { background: #cfdef4; }
+  input, select { font: inherit; color: inherit; border: 1px solid #8c9fba;
+                  border-radius: .45rem; padding: .45rem .65rem; background: white; }
+  input:focus-visible, select:focus-visible, nav a:focus-visible {
+    outline: 2px solid #2359a3; outline-offset: 2px;
+  }
+  .filters:not([hidden]) { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .75rem;
+                            margin: 1rem 0 .5rem; }
+  .filters label { display: grid; gap: .3rem; font-weight: 600; }
+  .filters input { width: min(21rem, 75vw); }
+  .filters select { appearance: none; padding-inline-end: 2rem;
+                    background: linear-gradient(45deg, transparent 50%, #405574 50%) right 14px center / 6px 6px no-repeat,
+                                linear-gradient(135deg, #405574 50%, transparent 50%) right 8px center / 6px 6px no-repeat white; }
+  .scope, .filter-result { margin: .35rem 0 .75rem; color: #405574; }
+  #incident-comparison td:first-child { font-weight: 650; }
+  #incident-comparison .metrics div { border-top: 3px solid #5179ac; }
+  #incident-comparison .metrics div:nth-child(2) { border-top-color: #a4611a; }
+  #incident-comparison .metrics div:nth-child(3) { border-top-color: #64768d; }
+  .run-detail { padding-top: 1.5rem; border-top: 1px solid #c9d5e5; }
+  .run-detail h3 { font-size: 1.1rem; margin: 0 0 .75rem; }
+"""
+
+_FILTER_SCRIPT = """
+const section = document.getElementById("incident-comparison");
+const filters = section.querySelector(".filters");
+if (filters) {
+  const query = filters.querySelector("input");
+  const status = filters.querySelector("select");
+  const rows = Array.from(section.querySelectorAll("tbody tr"));
+  const result = section.querySelector(".filter-result");
+  function filterRows() {
+    const text = query.value.trim().toLowerCase();
+    let matches = 0;
+    for (const row of rows) {
+      const sameStatus = !status.value || row.cells[0].textContent === status.value;
+      row.hidden = !sameStatus || !row.textContent.toLowerCase().includes(text);
+      if (!row.hidden) matches += 1;
+    }
+    result.textContent = matches
+      ? `Showing ${matches} of ${rows.length} incident groups`
+      : "No incident groups match these filters.";
+  }
+  query.addEventListener("input", filterRows);
+  status.addEventListener("change", filterRows);
+  filters.hidden = false;
+  filterRows();
+}
+"""
+
+
+def _incident_comparison(current, previous, redactions):
+    if "fingerprint" in redactions.fields:
+        return '<p class="empty">Fingerprint redaction limits comparison to the run summaries.</p>'
+    if any(
+        run.fingerprints is None
+        or any(_count(count) is None for count in run.fingerprints.values())
+        for run in (current, previous)
+    ):
+        return '<p class="empty">This view needs retained fingerprint counts from both bundles.</p>'
+
+    current_rows = {row[2]: row for row in current.incidents}
+    previous_rows = {row[2]: row for row in previous.incidents}
+    identified = current_rows.keys() | previous_rows.keys()
+    current_counts, previous_counts = (
+        {key: count for key, count in run.fingerprints.items() if count and key in identified}
+        for run in (current, previous)
+    )
+    comparison = _identity_deltas(current_counts, previous_counts, {}, {})
+    groups = (
+        ("New", comparison["new_fingerprints"]),
+        ("Recurrent", comparison["recurrent_fingerprints"]),
+        ("Previous only", comparison["disappeared_fingerprints"]),
+    )
+    metrics = _cards((label, len(fingerprints)) for label, fingerprints in groups)
+    rows = []
+    for status, fingerprints in groups:
+        for fingerprint in fingerprints:
+            counts = comparison["fingerprint_delta"][fingerprint]
+            info = current_rows.get(fingerprint) or previous_rows[fingerprint]
+            code, source, _, _, _, hints = info
+            rows.append(
+                (
+                    status,
+                    code,
+                    source,
+                    fingerprint,
+                    counts["before"],
+                    counts["after"],
+                    f"{counts['delta']:+}",
+                    hints,
+                )
+            )
+    table = _table(
+        ("Status", "Code", "Source", "Fingerprint", "Previous", "Current", "Change", "Hints"),
+        rows,
+        section="comparison-title",
+        empty="No coded incident groups are available in these retained snapshots.",
+    )
+    filters = (
+        """
+<div class="filters" hidden>
+  <label>Search incidents <input type="search" placeholder="Code, source, or fingerprint"></label>
+  <label>Status
+    <select>
+      <option value="">All incident groups</option>
+      <option>New</option><option>Recurrent</option><option>Previous only</option>
+    </select>
+  </label>
+</div>
+<p class="filter-result" aria-live="polite"></p>
+"""
+        if rows
+        else ""
+    )
+    return (
+        '<p class="scope">Counts describe retained snapshots. Each group has a code in at least '
+        "one bundle.</p>" + metrics + filters + table
+    )
+
+
+def _p95(timing):
+    value = _mapping(timing).get("p95_ms")
+    return value if type(value) in (int, float) and 0 <= value <= float_info.max else None
+
+
+def _duration(value, *, signed=False):
+    if value is None:
+        return None
+    return f"{value:+.3f}" if signed else f"{value:.3f}"
+
+
+def _samples(timing):
+    timing = _mapping(timing)
+    recorded = _count(timing.get("count"))
+    sampled = _count(timing.get("sample_count"))
+    if recorded is None:
+        return None
+    return f"{sampled if sampled is not None else '—'} / {recorded}"
+
+
+def _hide_profiling_names(redactions):
+    return "source" in redactions.fields or "human_summary.source" in redactions.fields
+
+
+def _profiling(current, previous, redactions):
+    if _hide_profiling_names(redactions):
+        return f'<p class="empty">{_PROFILING_NAMES_HIDDEN}</p>'
+    current_timings = _mapping(current.report.get("timings"))
+    previous_timings = _mapping(previous.report.get("timings"))
+    rows = []
+    for name in current_timings.keys() | previous_timings.keys():
+        before = _p95(previous_timings.get(name))
+        after = _p95(current_timings.get(name))
+        if before is not None or after is not None:
+            rows.append((name, before, after))
+    rows.sort(key=lambda row: (row[2] is None, -(row[2] or 0), -(row[1] or 0), row[0]))
+    table = _table(
+        (
+            "Function or span",
+            "Previous P95 (ms)",
+            "Current P95 (ms)",
+            "Change (ms)",
+            "Previous samples / calls",
+            "Current samples / calls",
+        ),
+        [
+            (
+                name,
+                _duration(before),
+                _duration(after),
+                _duration(after - before, signed=True)
+                if before is not None and after is not None
+                else None,
+                _samples(previous_timings.get(name)),
+                _samples(current_timings.get(name)),
+            )
+            for name, before, after in rows
+        ],
+        section="profiling-title",
+        empty="Neither bundle contains P95 timing samples.",
+    )
+    return (
+        '<p class="scope">Ranked by current P95 per call. Compare matching workloads.</p>' + table
+    )
+
+
+def render_comparison(
+    bundle_path, previous_path, output_path, *, events_path=None, previous_events_path=None
+):
+    """Write a standalone comparison of two rich support bundles."""
+    current_bundle, current_events = _load_inputs(bundle_path, events_path)
+    previous_bundle, previous_events = _load_inputs(previous_path, previous_events_path)
+    redactions = _Redactions.from_bundle(current_bundle).combine(
+        _Redactions.from_bundle(previous_bundle)
+    )
+    current = _run_view(current_bundle, current_events, redactions)
+    previous = _run_view(previous_bundle, previous_events, redactions)
+    return _write_document(output_path, _comparison_page(current, previous, redactions))
+
+
+def _comparison_page(
+    current, previous, redactions, *, subtitle="Local SMonitor run comparison", navigation=""
+):
+    content = f"""
+{navigation}
+<dl class="run-pair">
+  <div><dt>Current bundle export</dt><dd>{_html(current.exported_at)}</dd></div>
+  <div><dt>Previous bundle export</dt><dd>{_html(previous.exported_at)}</dd></div>
+</dl>
+<nav aria-label="Report sections">
+  <a href="#incident-comparison">Incidents</a>
+  <a href="#profiling-title">Profiling</a>
+  <a href="#current-run">Current run</a>
+  <a href="#previous-run">Previous run</a>
+</nav>
+<section id="incident-comparison" aria-labelledby="comparison-title">
+  <h2 id="comparison-title">Incident comparison</h2>
+  {_incident_comparison(current, previous, redactions)}
+</section>
+<section>
+  <h2 id="profiling-title">Profiling</h2>
+  {_profiling(current, previous, redactions)}
+</section>
+<section class="run-detail">
+  <h2 id="current-run">Current run</h2>
+  {_run_sections(current, "current-")}
+</section>
+<section class="run-detail">
+  <h2 id="previous-run">Previous run</h2>
+  {_run_sections(previous, "previous-")}
+</section>"""
+    return _page(
+        "Sentinel",
+        subtitle,
+        content,
+        style=_HISTORY_STYLE,
+        script=_FILTER_SCRIPT,
+    )

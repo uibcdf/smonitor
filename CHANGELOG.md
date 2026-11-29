@@ -11,6 +11,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Opt in to one-time presentation for a routed warning code and manager in the
   user console with the catalog's `user_console_once` field. Original events
   remain available to structured diagnostics.
+- Render an existing rich diagnostics bundle as a standalone HTML report with
+  `smonitor render`.
+- Compare two rich bundles with `smonitor render --previous` in the offline
+  Sentinel viewer, with incident filters and P95 timings for each run.
+- Index saved runs with `smonitor history` and compare each run with a
+  selected reference from the local Sentinel history.
+- Watch a saved-run directory from Sentinel with `smonitor history --serve`.
+  The browser incorporates new snapshots as they are saved.
+- Find saved runs by diagnostic code in the Sentinel index and see their
+  matching retained event counts.
+- Follow profiling P95 and sample counts for a function or span across saved
+  runs in the Sentinel index.
+- Skip decoding bundles and transmitting the index when a local Sentinel poll
+  finds unchanged files.
 - Select identity bundle events by correlation ID for comparing attempts in a
   shared event buffer. Comparison output identifies correlation-scoped coverage.
 

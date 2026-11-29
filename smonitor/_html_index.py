@@ -1,0 +1,396 @@
+"""Index a local history of SMonitor run snapshots."""
+
+from __future__ import annotations
+
+import json
+from contextlib import ExitStack
+from html import escape
+from pathlib import Path
+
+from ._diagnostics import BundleRenderError
+from ._html_history import (
+    _PROFILING_NAMES_HIDDEN,
+    _comparison_page,
+    _hide_profiling_names,
+    _p95,
+    _samples,
+)
+from ._html_report import (
+    _count,
+    _html,
+    _load_inputs,
+    _mapping,
+    _page,
+    _Redactions,
+    _run_sections,
+    _run_view,
+    _timestamp_order,
+    _write_document,
+)
+
+_INDEX_STYLE = """
+  .run-filter { margin-bottom: 1rem; }
+  .run-filter label { display: block; font-weight: 650; }
+  .run-filter input { width: min(100%, 28rem); margin-top: .3rem; padding: .6rem .75rem;
+                      border: 1px solid #8da5c1; border-radius: .45rem; font: inherit; }
+  .run-filter input:focus-visible { outline: 2px solid #2359a3; outline-offset: 2px; }
+  .run-filter p, .code-matches { margin: .45rem 0 0; color: #405574; }
+  .code-matches { margin-bottom: .7rem; }
+  .saved-runs { display: grid; gap: .85rem; list-style: none; margin: 0; padding: 0; }
+  .saved-run { background: white; border: 1px solid #c9d5e5; border-radius: .75rem;
+               padding: clamp(.9rem, 3vw, 1.4rem); }
+  .reference-run { border-inline-start: 4px solid #5179ac; }
+  .run-title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+               gap: .25rem 1rem; }
+  .run-title h3 { font-size: 1.15rem; margin: 0; overflow-wrap: anywhere; }
+  .run-title p { margin: 0; color: #405574; overflow-wrap: anywhere; }
+  .run-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .6rem;
+               margin: .9rem 0; border-block: 1px solid #dce5f0; padding: .7rem 0; }
+  .run-facts dd { font-size: 1.25rem; }
+  .history-nav, .run-actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: .55rem 1rem; }
+  .history-nav { margin-top: 1rem; }
+  .history-nav a, .run-actions a { color: #193e70; font-weight: 600; text-underline-offset: .2em; }
+  .history-nav a:focus-visible, .run-actions a:focus-visible { outline: 2px solid #2359a3; outline-offset: 3px; }
+  .reference-label { color: #284f82; font-weight: 650; }
+  @media (max-width: 34rem) { .run-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+"""
+
+_INDEX_LINK = '<a href="index.html">All runs</a>'
+
+_PROFILING_STYLE = """
+  .profiling-history { margin-top: 2rem; padding: 1rem; background: white;
+                       border: 1px solid #c9d5e5; border-radius: .75rem; }
+  .profiling-history summary { font-size: 1.3rem; font-weight: 650; cursor: pointer; }
+  .profiling-controls { margin-top: .85rem; }
+  .profiling-controls label { display: block; font-weight: 650; }
+  .profiling-controls select { width: min(100%, 28rem); margin-top: .35rem;
+    appearance: none; padding: .6rem 2.25rem .6rem .75rem; font: inherit; color: inherit;
+    border: 1px solid #8da5c1; border-radius: .45rem;
+    background: linear-gradient(45deg, transparent 50%, #405574 50%) right 15px center / 6px 6px no-repeat,
+                linear-gradient(135deg, #405574 50%, transparent 50%) right 9px center / 6px 6px no-repeat white; }
+  .profiling-history :focus-visible { outline: 2px solid #2359a3; outline-offset: 3px; }
+  .profiling-note { margin: .55rem 0 0; color: #405574; }
+  .profiling-runs { list-style: none; margin: 0; padding: 0; }
+  .profiling-run { border-top: 1px solid #dce5f0; padding: .7rem 0; }
+  .profiling-run:first-child { margin-top: .85rem; }
+  .profiling-run a { font-weight: 650; color: #193e70; overflow-wrap: anywhere; text-underline-offset: .2em; }
+  .profiling-run .reference-label { margin-inline-start: .5rem; }
+  .profiling-facts { margin: .45rem 0 0; display: grid; gap: .4rem;
+                     grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .profiling-facts div { display: flex; flex-direction: column; justify-content: space-between; }
+  .profiling-facts dd { font-size: 1.15rem; }
+  .profiling-bar { height: .35rem; margin-top: .5rem; border-radius: .25rem;
+                   background: #e9eff8; overflow: hidden; }
+  .profiling-bar span { display: block; height: 100%; background: #5179ac; }
+"""
+
+_PROFILING_PANEL = """
+<details class="profiling-history" hidden>
+  <summary>Profiling history</summary>
+  <div class="profiling-controls">
+    <label for="profiling-entry">Function or span</label>
+    <select id="profiling-entry"></select>
+    <p class="profiling-note" role="status"></p>
+  </div>
+  <ul class="profiling-runs"></ul>
+</details>
+<template id="profiling-row">
+  <li class="profiling-run">
+    <a class="profiling-link"></a><span class="reference-label" hidden>Reference</span>
+    <dl class="profiling-facts">
+      <div><dt>P95 (ms)</dt><dd class="profiling-p95">—</dd></div>
+      <div><dt>Vs reference (ms)</dt><dd class="profiling-change">—</dd></div>
+      <div><dt>Samples / calls</dt><dd class="profiling-samples">—</dd></div>
+    </dl>
+    <div class="profiling-bar" aria-hidden="true" hidden><span></span></div>
+  </li>
+</template>"""
+
+_PROFILING_SCRIPT = """
+const profiling = document.querySelector('.profiling-history');
+const entrySelect = document.getElementById('profiling-entry');
+const profileNote = profiling.querySelector('.profiling-note');
+const profileList = profiling.querySelector('.profiling-runs');
+const profileRow = document.getElementById('profiling-row').content.firstElementChild;
+
+function showProfiling(runs) {
+  const name = entrySelect.value;
+  profileList.replaceChildren();
+  if (!name) return;
+
+  const points = runs.map(run => {
+    const [p95, samples] = run.timings.get(name) ?? [null, null];
+    return {...run, p95, samples};
+  });
+  const baseline = points.find(point => point.reference).p95;
+  const maximum = points.reduce((value, point) => Math.max(value, point.p95 ?? 0), 0);
+  for (const point of points) {
+    const row = profileRow.cloneNode(true);
+    const link = row.querySelector('.profiling-link');
+    link.textContent = point.name;
+    link.href = point.href;
+    row.querySelector('.reference-label').hidden = !point.reference;
+    row.querySelector('.profiling-samples').textContent = point.samples ?? '—';
+    if (point.p95 !== null) {
+      row.querySelector('.profiling-p95').textContent = point.p95.toFixed(3);
+      const bar = row.querySelector('.profiling-bar');
+      bar.hidden = false;
+      bar.firstElementChild.style.width = maximum ? `${100 * (point.p95 / maximum)}%` : '0%';
+      if (baseline !== null) {
+        const change = point.p95 - baseline;
+        row.querySelector('.profiling-change').textContent = `${change > 0 ? '+' : ''}${change.toFixed(3)}`;
+      }
+    }
+    profileList.append(row);
+  }
+}
+
+function updateProfiling() {
+  const selected = entrySelect.value;
+  const cards = document.querySelector('.saved-runs');
+  const names = new Set();
+  const runs = Array.from(cards.children, card => {
+    const timings = new Map(Object.entries(JSON.parse(card.dataset.timings ?? '{}')));
+    for (const [name, [p95]] of timings) {
+      if (p95 !== null) names.add(name);
+    }
+    return {
+      name: card.querySelector('h3').textContent,
+      href: card.querySelector('.run-actions a').getAttribute('href'),
+      reference: card.classList.contains('reference-run'),
+      timings,
+    };
+  });
+  entrySelect.replaceChildren(new Option('Choose a function or span', ''));
+  for (const name of Array.from(names).sort()) entrySelect.add(new Option(name, name));
+  entrySelect.value = names.has(selected) ? selected : '';
+  entrySelect.disabled = names.size === 0;
+  profileNote.textContent = cards.dataset.profilingHidden || (
+    names.size ? 'Compare matching workloads.' : 'No P95 samples in the saved runs.'
+  );
+  entrySelect.onchange = () => showProfiling(runs);
+  showProfiling(runs);
+}
+
+profiling.hidden = false;
+updateProfiling();
+"""
+
+_CODE_FILTER = """
+<div class="run-filter" hidden>
+  <label for="run-code">Filter by diagnostic code</label>
+  <input type="search" id="run-code" autocomplete="off" spellcheck="false">
+  <p id="run-filter-result" role="status"></p>
+</div>"""
+
+_FILTER_SCRIPT = """
+const codeSearch = document.getElementById('run-code');
+const filterResult = document.getElementById('run-filter-result');
+
+function filterRuns() {
+  const query = codeSearch.value.trim().toUpperCase();
+  const runs = document.querySelectorAll('.saved-run');
+  let matches = 0;
+  let unavailable = 0;
+  for (const run of runs) {
+    const detail = run.querySelector('.code-matches');
+    const data = run.dataset.codeCounts;
+    if (query && data === undefined) unavailable += 1;
+
+    let count = 0;
+    if (query && data !== undefined) {
+      for (const [code, events] of Object.entries(JSON.parse(data))) {
+        if (code.toUpperCase().includes(query)) count += events;
+      }
+    }
+    if (count > 0) matches += 1;
+    run.hidden = Boolean(query) && count === 0;
+    detail.hidden = count === 0;
+    detail.textContent = count > 0 ? `${count} matching retained ${count === 1 ? 'event' : 'events'}` : '';
+  }
+  const coverage = unavailable ? ` Code counts unavailable for ${unavailable} ${unavailable === 1 ? 'run' : 'runs'}.` : '';
+  filterResult.textContent = query ? `${matches} of ${runs.length} runs match.${coverage}` : '';
+}
+
+codeSearch.addEventListener('input', filterRuns);
+codeSearch.closest('.run-filter').hidden = false;
+filterRuns();
+"""
+
+
+def _history_inputs(directory, reference):
+    try:
+        inputs = {}
+        for folder in Path(directory).iterdir():
+            bundle = folder / "bundle.json"
+            if folder.is_dir() and bundle.is_file():
+                inputs[folder.name] = bundle
+    except OSError as error:
+        raise BundleRenderError("SMONITOR-BUNDLE-HISTORY-INVALID") from error
+    if not inputs:
+        raise BundleRenderError("SMONITOR-BUNDLE-HISTORY-INVALID")
+    if reference not in inputs:
+        raise BundleRenderError("SMONITOR-BUNDLE-HISTORY-REFERENCE")
+    return inputs
+
+
+def _read_history(inputs, include_event_files):
+    captures = {}
+    redactions = _Redactions((), False, False)
+    for name, path in sorted(inputs.items()):
+        try:
+            bundle, events = _load_inputs(path, None, include_event_file=include_event_files)
+        except BundleRenderError as error:
+            raise BundleRenderError(
+                "SMONITOR-BUNDLE-HISTORY-RUN-INVALID", run=repr(name)
+            ) from error
+        captures[name] = (bundle, events)
+        redactions = redactions.combine(_Redactions.from_bundle(bundle))
+    views = {
+        name: _run_view(bundle, events, redactions) for name, (bundle, events) in captures.items()
+    }
+    return views, redactions
+
+
+def _export_order(item):
+    name, view = item
+    missing, instant = _timestamp_order(view.exported_at)
+    return not missing, instant, name
+
+
+def _history_nav(additional_link=""):
+    return f'<nav class="history-nav" aria-label="Saved runs">{_INDEX_LINK}{additional_link}</nav>'
+
+
+def _timing_data(timings):
+    entries = {}
+    for name, timing in timings.items():
+        p95, samples = _p95(timing), _samples(timing)
+        if name and name != "***" and (p95 is not None or samples is not None):
+            entries[name] = (p95, samples)
+    return entries
+
+
+def _run_card(name, run, details_file, comparison_file, profiling_hidden):
+    timings = _mapping(run.report.get("timings"))
+    profiling = (
+        "Available" if any(_p95(timing) is not None for timing in timings.values()) else None
+    )
+    facts = (
+        ("Warnings", _count(run.report.get("warnings_total"))),
+        ("Errors", _count(run.report.get("errors_total"))),
+        ("Retained events", _count(run.report.get("events_buffered"))),
+        ("Profiling", profiling),
+    )
+    metrics = "".join(
+        f"<div><dt>{label}</dt><dd>{_html(value)}</dd></div>" for label, value in facts
+    )
+    if comparison_file:
+        action = f'<a href="{comparison_file}">Compare with reference</a>'
+        style = "saved-run"
+    else:
+        action = '<span class="reference-label">Reference run</span>'
+        style = "saved-run reference-run"
+    codes = ""
+    if run.code_counts is not None:
+        counts = escape(json.dumps(run.code_counts, sort_keys=True), quote=True)
+        codes = f' data-code-counts="{counts}"'
+    timing_data = {} if profiling_hidden else _timing_data(timings)
+    timing_attr = (
+        f' data-timings="{escape(json.dumps(timing_data, sort_keys=True), quote=True)}"'
+        if timing_data
+        else ""
+    )
+
+    return f"""
+<li class="{style}"{codes}{timing_attr}>
+  <div class="run-title"><h3>{escape(name)}</h3><p>Exported {_html(run.exported_at)}</p></div>
+  <dl class="run-facts">{metrics}</dl>
+  <p class="code-matches" hidden></p>
+  <div class="run-actions"><a href="{details_file}">View run</a>{action}</div>
+</li>"""
+
+
+def _run_links(identifiers, reference):
+    return {
+        name: (f"run-{key}.html", f"compare-{key}.html" if name != reference else None)
+        for name, key in identifiers
+    }
+
+
+def _index_page(views, reference, links, redactions, *, refresh_script="", status="", revision=""):
+    profiling_hidden = _hide_profiling_names(redactions)
+    cards = [
+        _run_card(name, run, *links[name], profiling_hidden)
+        for name, run in sorted(views.items(), key=_export_order, reverse=True)
+    ]
+    attributes = f' data-profiling-hidden="{_PROFILING_NAMES_HIDDEN}"' if profiling_hidden else ""
+    if revision:
+        attributes += f' data-revision="{escape(revision, quote=True)}"'
+    content = (
+        f'{_PROFILING_PANEL}<section><h2>Saved runs</h2>{status}{_CODE_FILTER}<ul class="saved-runs"{attributes}>'
+        + "".join(cards)
+        + "</ul></section>"
+    )
+    return _page(
+        "Sentinel history",
+        f"Reference run {reference}",
+        content,
+        style=_INDEX_STYLE + _PROFILING_STYLE,
+        script=refresh_script + _FILTER_SCRIPT + _PROFILING_SCRIPT,
+        local_refresh=bool(refresh_script),
+    )
+
+
+def _details_page(name, run, comparison_file):
+    link = f'<a href="{comparison_file}">Compare with reference</a>' if comparison_file else ""
+    return _page(
+        "SMonitor diagnostics", name, _history_nav(link) + _run_sections(run), style=_INDEX_STYLE
+    )
+
+
+def _compare_page(name, reference, views, redactions, details_file):
+    return _comparison_page(
+        views[name],
+        views[reference],
+        redactions,
+        subtitle=f"{name} compared with {reference}",
+        navigation=_history_nav(f'<a href="{details_file}">View run</a>'),
+    )
+
+
+def render_history(directory, reference, output_dir, *, include_event_files=False) -> Path:
+    """Create an offline HTML index with one reference for all run comparisons."""
+    views, redactions = _read_history(_history_inputs(directory, reference), include_event_files)
+    destination = Path(output_dir)
+    try:
+        destination.mkdir(parents=True)
+    except FileExistsError as error:
+        raise BundleRenderError("SMONITOR-BUNDLE-RENDER-EXISTS") from error
+    except OSError as error:
+        raise BundleRenderError("SMONITOR-BUNDLE-RENDER-WRITE") from error
+
+    ordered = sorted(views.items(), key=_export_order, reverse=True)
+    links = _run_links(((name, number) for number, (name, _) in enumerate(ordered, 1)), reference)
+    try:
+        with ExitStack() as cleanup:
+            cleanup.callback(destination.rmdir)
+            for name, run in ordered:
+                details_file, comparison_file = links[name]
+                if comparison_file:
+                    saved = _write_document(
+                        destination / comparison_file,
+                        _compare_page(name, reference, views, redactions, details_file),
+                    )
+                    cleanup.callback(saved.unlink, missing_ok=True)
+                saved = _write_document(
+                    destination / details_file, _details_page(name, run, comparison_file)
+                )
+                cleanup.callback(saved.unlink, missing_ok=True)
+            path = _write_document(
+                destination / "index.html", _index_page(views, reference, links, redactions)
+            )
+            cleanup.pop_all()
+    except OSError as error:
+        raise BundleRenderError("SMONITOR-BUNDLE-RENDER-WRITE") from error
+    return path

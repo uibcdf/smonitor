@@ -59,6 +59,34 @@ CODES = {
         "message": "Invalid bundle comparison input.",
         "user_hint": "Compare two rich bundles or two supported identity bundles with consistent coverage.",
     },
+    "SMONITOR-BUNDLE-RENDER-INVALID": {
+        "message": "The HTML renderer could not read the bundle or its event rows.",
+        "user_hint": "Use a rich bundle JSON file and supply --events only for its separate JSONL file.",
+    },
+    "SMONITOR-BUNDLE-RENDER-EXISTS": {
+        "message": "The report destination already exists.",
+        "user_hint": "Choose a new path for --out.",
+    },
+    "SMONITOR-BUNDLE-RENDER-WRITE": {
+        "message": "The HTML report could not be written.",
+        "user_hint": "Choose a writable path for --out.",
+    },
+    "SMONITOR-BUNDLE-HISTORY-INVALID": {
+        "message": "The history directory has no readable snapshot inventory.",
+        "user_hint": "Select a directory with run folders that each contain a bundle.json file.",
+    },
+    "SMONITOR-BUNDLE-HISTORY-REFERENCE": {
+        "message": "The selected reference run is unavailable.",
+        "user_hint": "Use the name of a run folder containing bundle.json for --reference.",
+    },
+    "SMONITOR-BUNDLE-HISTORY-RUN-INVALID": {
+        "message": "The history could not read run {run}.",
+        "user_hint": "Check that the run has a rich bundle JSON file and valid selected event rows.",
+    },
+    "SMONITOR-BUNDLE-HISTORY-SERVE": {
+        "message": "The local history server is unavailable.",
+        "user_hint": "Keep the server running or start it again. Omit the port to select a free one.",
+    },
     "SMONITOR-PROVIDER-INVALID": {
         "message": "Provider diagnostic declarations are invalid.",
         "user_hint": "Validate the provider's CODES and SIGNALS before registration.",
@@ -108,3 +136,12 @@ class BundleComparisonError(ValueError):
     def __init__(self):
         entry = CODES[self.code]
         super().__init__(entry["message"] + " " + entry["user_hint"])
+
+
+class BundleRenderError(ValueError):
+    """The requested bundle could not be rendered to the specified path."""
+
+    def __init__(self, code, *, run=None):
+        self.code = code
+        entry = CODES[code]
+        super().__init__(entry["message"].format(run=run) + " " + entry["user_hint"])

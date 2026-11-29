@@ -34,6 +34,18 @@ Compare two bundle snapshots:
 smonitor compare current_bundle.json previous_bundle.json --format markdown
 ```
 
+Render a saved rich bundle as an offline HTML report.
+
+```bash
+smonitor render bundle.json --out report.html
+smonitor render current.json --previous previous.json --out sentinel.html
+smonitor history reports --reference 2026-11-26 --out sentinel-history
+smonitor history reports --reference 2026-11-26 --serve
+```
+
+See [offline HTML reports](bundles-and-export.md#offline-html-reports) for reports
+that include a separate event file.
+
 Use `--config-path` to select a project when running `--validate-config`,
 `--check`, `--report`, or `export` from another directory. SMonitor reads the
 selected configuration once per invocation and includes it in `project_config`
