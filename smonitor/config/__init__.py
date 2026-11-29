@@ -263,6 +263,8 @@ def validate_codes_signals(
                 ]:
                     if field in entry and not isinstance(entry[field], str):
                         errors.append(f"CODES[{code}].{field} must be a string")
+                if "user_console_once" in entry and type(entry["user_console_once"]) is not bool:
+                    errors.append(f"CODES[{code}].user_console_once must be a boolean")
                 for field in ("metadata_messages", "metadata_hints"):
                     if field not in entry:
                         continue

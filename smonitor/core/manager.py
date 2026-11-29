@@ -22,6 +22,7 @@ from time import monotonic
 from typing import Any, Dict, Iterable, List, Optional
 
 from .._diagnostics import CODES as INTERNAL_CODES
+from ..handlers.console import ConsoleHandler
 from ..policy.engine import PolicyEngine
 from ..validation import validate_event
 from .capture import (
@@ -276,6 +277,8 @@ class Manager:
         self._providers: Dict[str, Dict[str, Any]] = {}
         self._configured_packages: set[str] = set()
         self._policy_configured = False
+        self._shown_user_warning_codes: set[str] = set()
+        self._user_warning_lock = threading.Lock()
         self._counts = {
             "calls_total": 0,
             "warnings_total": 0,
@@ -1144,19 +1147,31 @@ class Manager:
                     raise ValueError("; ".join(errors))
                 event["extra"].setdefault("schema_warning", "; ".join(errors))
 
+        once_code = None
         if event["level"] == "WARNING":
             self._counts["warnings_total"] += 1
+            if code_meta and code_meta.get("user_console_once") is True:
+                once_code = code
         if event["level"] == "ERROR":
             self._counts["errors_total"] += 1
 
         routed_event, target_handlers = self._policy.apply(event, self._handlers)
         if _EVENT_OBSERVERS or target_handlers:
-            self._dispatch_event(routed_event, target_handlers, capture_extra=policy.extra)
+            if routed_event.get("level") != "WARNING":
+                once_code = None
+            self._dispatch_event(
+                routed_event, target_handlers, capture_extra=policy.extra, once_code=once_code
+            )
         self._record_event(routed_event)
         return event
 
     def _dispatch_event(
-        self, event: Dict[str, Any], handlers: Iterable[Any], *, capture_extra: bool
+        self,
+        event: Dict[str, Any],
+        handlers: Iterable[Any],
+        *,
+        capture_extra: bool,
+        once_code: str | None = None,
     ) -> None:
         active = getattr(_DISPATCH_LOCAL, "active", None)
         if active is None:
@@ -1177,10 +1192,22 @@ class Manager:
             identity = id(handler)
             if identity in active:
                 continue
+            profile = self._config.profile
+            reserved_code = (
+                once_code if profile == "user" and isinstance(handler, ConsoleHandler) else None
+            )
+            if reserved_code is not None:
+                with self._user_warning_lock:
+                    if reserved_code in self._shown_user_warning_codes:
+                        continue
+                    self._shown_user_warning_codes.add(reserved_code)
             active.add(identity)
             try:
-                handler.handle(event, profile=self._config.profile)
+                handler.handle(event, profile=profile)
             except Exception:
+                if reserved_code is not None:
+                    with self._user_warning_lock:
+                        self._shown_user_warning_codes.discard(reserved_code)
                 # Handlers must not raise
                 name = getattr(handler, "name", handler.__class__.__name__)
                 if not capture_extra and type(name) is not str:
