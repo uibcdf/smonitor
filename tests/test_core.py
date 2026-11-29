@@ -1,9 +1,11 @@
 from datetime import datetime, timedelta, timezone
+from io import StringIO
 
 import pytest
 
 import smonitor
 from smonitor.core.manager import get_manager
+from smonitor.handlers.console import ConsoleHandler
 from smonitor.handlers.memory import MemoryHandler
 
 
@@ -23,6 +25,72 @@ def test_emit_increments_counts():
     start = manager.report()["warnings_total"]
     smonitor.emit("WARNING", "warn test")
     assert manager.report()["warnings_total"] == start + 1
+
+
+def test_user_console_once_keeps_warnings_for_each_caller():
+    code = "TEST-WARN-ONCE"
+    memory = MemoryHandler()
+    manager = smonitor.configure(
+        profile="user",
+        level="WARNING",
+        handlers=[memory],
+        codes={
+            code: {
+                "user_message": "An optional checker is unavailable.",
+                "dev_message": "Checker unavailable in {caller}.",
+                "user_console_once": True,
+            }
+        },
+        event_buffer_size=10,
+    )
+
+    def warn_for(caller):
+        smonitor.emit("WARNING", "", code=code, extra={"caller": caller})
+
+    warn_for("before_console")
+    user = StringIO()
+    smonitor.configure(handlers=[ConsoleHandler(user), memory])
+    warn_for("first")
+    warn_for("second")
+    assert user.getvalue().splitlines() == ["WARNING: An optional checker is unavailable."]
+
+    technical = StringIO()
+    smonitor.configure(profile="dev", handlers=[ConsoleHandler(technical), memory])
+    warn_for("third")
+    warn_for("fourth")
+    assert "Checker unavailable in third." in technical.getvalue()
+    assert "Checker unavailable in fourth." in technical.getvalue()
+
+    later_user = StringIO()
+    smonitor.configure(profile="user", handlers=[ConsoleHandler(later_user), memory])
+    warn_for("fifth")
+    assert later_user.getvalue() == ""
+
+    callers = ["before_console", "first", "second", "third", "fourth", "fifth"]
+    assert [event["extra"]["caller"] for event in memory.events] == callers
+    assert [event["extra"]["caller"] for event in manager.recent_events()] == callers
+
+    smonitor.emit("ERROR", "Checker failed.", code=code)
+    smonitor.emit("ERROR", "Checker failed.", code=code)
+    assert later_user.getvalue().splitlines() == ["ERROR: Checker failed."] * 2
+
+
+def test_user_console_once_retries_failed_console_delivery():
+    class UnavailableConsole(ConsoleHandler):
+        def handle(self, event, *, profile):
+            raise OSError("closed stream")
+
+    code = "TEST-WARN-ONCE"
+    stream = StringIO()
+    smonitor.configure(
+        profile="user",
+        level="WARNING",
+        handlers=[UnavailableConsole(), ConsoleHandler(stream)],
+        codes={code: {"user_message": "Unavailable.", "user_console_once": True}},
+    )
+    smonitor.emit("WARNING", "", code=code)
+    smonitor.emit("WARNING", "", code=code)
+    assert stream.getvalue().splitlines() == ["WARNING: Unavailable."]
 
 
 def test_event_fingerprint_is_stable_for_same_incident_shape():

@@ -42,6 +42,18 @@ FILTERS = [
 3. Avoid dropping events that are part of published contracts.
 4. Keep routing deterministic so CI and local runs are comparable.
 
+## One-time user notices
+
+For an opt-in warning code, set `user_console_once = True` in its `CODES` entry.
+SMonitor presents the warning once per code and manager on a console in the
+`user` profile. Replacing the console or switching profiles keeps that history.
+A warning routed away from the console has no effect on that history.
+
+Use this flag when the same user action applies across callers, such as
+installing a missing optional dependency. The original warning events remain
+available to observers, the event buffer, non-console handlers and consoles in
+other profiles. Application thresholds, routing and aggregation still apply.
+
 ## Failure behavior
 
 If one handler fails, SMonitor should still attempt delivery to remaining
