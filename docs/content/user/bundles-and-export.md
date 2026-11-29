@@ -157,6 +157,11 @@ time for review. Use `render --previous` or `history` to compare the selected
 counts and timings. Their comparison shows missing counts separately from
 observed zeros.
 
+In a history with recorded runtime metadata, combine the version and
+environment filters with the diagnostic code search. Development captures
+have their own version label. Choose **Unrecorded** to find runs that omit
+the selected metadata. The live index keeps these selections as runs arrive.
+
 ### Receive a snapshot into a local history
 
 ```bash

@@ -400,6 +400,7 @@ def test_history_filter_uses_retained_counts_and_distinguishes_missing_counts(
     assert index.count("data-code-counts=") == 2
     assert "<h3>older</h3>" in index and "DEMO-OLD" not in index
     assert '<input type="search" id="run-code"' in index
+    assert "data-version=" not in index and "data-environment=" not in index
 
 
 def test_history_profiles_saved_runs_with_legacy_timing_counts(tmp_path, monkeypatch):

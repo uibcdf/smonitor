@@ -48,7 +48,7 @@ async function refreshRuns() {
     const focus = document.activeElement;
     if (!current.contains(focus) && !profileList.contains(focus)) {
       current.replaceWith(next);
-      filterRuns();
+      updateRunFilters();
       updateProfiling();
     }
     refreshStatus.textContent = '';

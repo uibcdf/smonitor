@@ -26,6 +26,7 @@ from ._html_report import (
     _retained_codes,
     _run_sections,
     _run_view,
+    _shared_provenance,
     _text,
     _timestamp_order,
     _write_document,
@@ -34,10 +35,12 @@ from .bundle import _SENTINEL_SNAPSHOT_SCHEMA
 
 _INDEX_STYLE = """
   .run-filter { margin-bottom: 1rem; }
+  .run-filter-controls { display: grid; gap: .7rem 1rem;
+                         grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); }
   .run-filter label { display: block; font-weight: 650; }
   .run-filter input { width: min(100%, 28rem); margin-top: .3rem; padding: .6rem .75rem;
                       border: 1px solid #8da5c1; border-radius: .45rem; font: inherit; }
-  .run-filter input:focus-visible { outline: 2px solid #2359a3; outline-offset: 2px; }
+  .run-filter :is(input, select):focus-visible { outline: 2px solid #2359a3; outline-offset: 2px; }
   .run-filter p, .code-matches { margin: .45rem 0 0; color: #405574; }
   .code-matches { margin-bottom: .7rem; }
   .saved-runs { display: grid; gap: .85rem; list-style: none; margin: 0; padding: 0; }
@@ -48,6 +51,7 @@ _INDEX_STYLE = """
                gap: .25rem 1rem; }
   .run-title h3 { font-size: 1.15rem; margin: 0; overflow-wrap: anywhere; }
   .run-title p { margin: 0; color: #405574; overflow-wrap: anywhere; }
+  .run-provenance { margin: .4rem 0 0; color: #405574; overflow-wrap: anywhere; }
   .run-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .6rem;
                margin: .9rem 0; border-block: 1px solid #dce5f0; padding: .7rem 0; }
   .run-facts dd { font-size: 1.25rem; }
@@ -67,7 +71,7 @@ _PROFILING_STYLE = """
   .profiling-history summary { font-size: 1.3rem; font-weight: 650; cursor: pointer; }
   .profiling-controls { margin-top: .85rem; }
   .profiling-controls label { display: block; font-weight: 650; }
-  .profiling-controls select { width: min(100%, 28rem); margin-top: .35rem;
+  .profiling-controls select, .run-facet select { width: min(100%, 28rem); margin-top: .3rem;
     appearance: none; padding: .6rem 2.25rem .6rem .75rem; font: inherit; color: inherit;
     border: 1px solid #8da5c1; border-radius: .45rem;
     background: linear-gradient(45deg, transparent 50%, #405574 50%) right 15px center / 6px 6px no-repeat,
@@ -180,29 +184,52 @@ profiling.hidden = false;
 updateProfiling();
 """
 
-_CODE_FILTER = """
+_RUN_FILTERS = """
 <div class="run-filter" hidden>
-  <label for="run-code">Filter by diagnostic code</label>
-  <input type="search" id="run-code" autocomplete="off" spellcheck="false">
+  <div class="run-filter-controls">
+    <div>
+      <label for="run-code">Filter by diagnostic code</label>
+      <input type="search" id="run-code" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="run-facet" hidden>
+      <label for="run-version">Recorded SMonitor version</label>
+      <select id="run-version"></select>
+    </div>
+    <div class="run-facet" hidden>
+      <label for="run-environment">Environment</label>
+      <select id="run-environment"></select>
+    </div>
+  </div>
   <p id="run-filter-result" role="status"></p>
 </div>"""
 
 _FILTER_SCRIPT = """
 const codeSearch = document.getElementById('run-code');
 const filterResult = document.getElementById('run-filter-result');
+const facets = [
+  {key: 'version', select: document.getElementById('run-version'), all: 'All versions'},
+  {key: 'environment', select: document.getElementById('run-environment'), all: 'All environments'},
+];
+
+function facetValue(run, key) {
+  const value = run.dataset[key];
+  return value === undefined ? 'missing' : `known:${value}`;
+}
 
 function filterRuns() {
   const query = codeSearch.value.trim().toUpperCase();
   const runs = document.querySelectorAll('.saved-run');
+  const active = Boolean(query) || facets.some(facet => facet.select.value);
   let matches = 0;
   let unavailable = 0;
   for (const run of runs) {
     const detail = run.querySelector('.code-matches');
     const data = run.dataset.codeCounts;
+    const inScope = facets.every(({key, select}) => !select.value || select.value === facetValue(run, key));
 
     let count = 0;
     let covered = !run.dataset.shared;
-    if (query && data !== undefined) {
+    if (inScope && query && data !== undefined) {
       for (const [code, events] of Object.entries(JSON.parse(data))) {
         if (code.toUpperCase().includes(query)) {
           count += events;
@@ -210,19 +237,43 @@ function filterRuns() {
         }
       }
     }
-    if (query && (data === undefined || !covered)) unavailable += 1;
-    if (count > 0) matches += 1;
-    run.hidden = Boolean(query) && count === 0;
+    if (inScope && query && (data === undefined || !covered)) unavailable += 1;
+    run.hidden = !inScope || (Boolean(query) && count === 0);
+    if (!run.hidden) matches += 1;
     detail.hidden = count === 0;
     detail.textContent = count > 0 ? `${count} matching retained ${count === 1 ? 'event' : 'events'}` : '';
   }
   const coverage = unavailable ? ` Code counts unavailable for ${unavailable} ${unavailable === 1 ? 'run' : 'runs'}.` : '';
-  filterResult.textContent = query ? `${matches} of ${runs.length} runs match.${coverage}` : '';
+  filterResult.textContent = active ? `${matches} of ${runs.length} runs match.${coverage}` : '';
+}
+
+function updateRunFilters() {
+  const runs = [...document.querySelectorAll('.saved-run')];
+  for (const {key, select, all} of facets) {
+    const selected = select.value;
+    const values = new Set(runs.map(run => facetValue(run, key)));
+    if (selected) values.add(selected);
+    const known = [...values].filter(value => value !== 'missing');
+    known.sort((a, b) => a.localeCompare(b, 'en', {numeric: true}));
+    select.closest('.run-facet').hidden = known.length === 0 && !selected;
+    const options = ['', ...known];
+    if (values.has('missing')) options.push('missing');
+    const changed = select.options.length !== options.length ||
+      options.some((value, index) => select.options[index].value !== value);
+    if (changed) {
+      const available = known.map(value => new Option(value.slice(6), value));
+      if (values.has('missing')) available.push(new Option('Unrecorded', 'missing'));
+      select.replaceChildren(new Option(all, ''), ...available);
+      select.value = selected;
+    }
+  }
+  filterRuns();
 }
 
 codeSearch.addEventListener('input', filterRuns);
+for (const {select} of facets) select.addEventListener('change', filterRuns);
 codeSearch.closest('.run-filter').hidden = false;
-filterRuns();
+updateRunFilters();
 """
 
 
@@ -288,9 +339,11 @@ class _IndexRun:
     code_counts: dict[str, int] | None
     timings: dict
     shared: bool
+    version: str | None
+    environment: str | None
 
 
-def _summarize_run(report, exported_at, code_counts, shared):
+def _summarize_run(report, exported_at, code_counts, shared, provenance):
     timings = _mapping(report.get("timings"))
     profiling = (
         "Available" if any(_p95(timing) is not None for timing in timings.values()) else None
@@ -301,7 +354,19 @@ def _summarize_run(report, exported_at, code_counts, shared):
         ("Retained events", _count(report.get("events_buffered"))),
         ("Profiling", profiling),
     )
-    return _IndexRun(exported_at, facts, code_counts, _timing_data(timings), shared)
+    metadata = dict(provenance)
+    environment = " · ".join(
+        metadata[label] for label in ("Python", "Platform") if label in metadata
+    )
+    return _IndexRun(
+        exported_at,
+        facts,
+        code_counts,
+        _timing_data(timings),
+        shared,
+        metadata.get("Recorded SMonitor version"),
+        environment or None,
+    )
 
 
 def _read_index_run(name, path, include_event_files):
@@ -314,6 +379,7 @@ def _read_index_run(name, path, include_event_files):
         _text(bundle.get("generated_at")),
         _retained_codes(summary, (), include_zero=shared),
         shared,
+        _shared_provenance(bundle) if shared else (),
     )
     return run, _Redactions.from_bundle(bundle)
 
@@ -338,10 +404,20 @@ def _run_card(name, run, details_file, comparison_file, *, profiling_hidden, cod
         else ""
     )
     shared_attr = ' data-shared="true"' if run.shared else ""
-    provenance = "<p>Shared snapshot</p>" if run.shared else ""
+    facets = ""
+    provenance = ""
+    if run.shared:
+        metadata = ["Shared snapshot"]
+        if run.version is not None:
+            facets += f' data-version="{escape(run.version, quote=True)}"'
+            metadata.append(f"SMonitor {escape(run.version)}")
+        if run.environment is not None:
+            facets += f' data-environment="{escape(run.environment, quote=True)}"'
+            metadata.append(escape(run.environment))
+        provenance = f'<p class="run-provenance">{" · ".join(metadata)}</p>'
 
     return f"""
-<li class="{style}"{codes}{timing_attr}{shared_attr}>
+<li class="{style}"{codes}{timing_attr}{shared_attr}{facets}>
   <div class="run-title"><h3>{escape(name)}</h3><p>Exported {_html(run.exported_at)}</p></div>
   {provenance}
   <dl class="run-facts">{metrics}</dl>
@@ -373,7 +449,7 @@ def _index_page(views, reference, links, redactions, *, refresh_script="", statu
     if revision:
         attributes += f' data-revision="{escape(revision, quote=True)}"'
     content = (
-        f'{_PROFILING_PANEL}<section><h2>Saved runs</h2>{status}{_CODE_FILTER}<ul class="saved-runs"{attributes}>'
+        f'{_PROFILING_PANEL}<section><h2>Saved runs</h2>{status}{_RUN_FILTERS}<ul class="saved-runs"{attributes}>'
         + "".join(cards)
         + "</ul></section>"
     )
@@ -436,7 +512,7 @@ def render_history(directory, reference, output_dir, *, include_event_files=Fals
                 _index_page(
                     {
                         name: _summarize_run(
-                            run.report, run.exported_at, run.code_counts, run.shared
+                            run.report, run.exported_at, run.code_counts, run.shared, run.provenance
                         )
                         for name, run in views.items()
                     },

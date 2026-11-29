@@ -228,6 +228,8 @@ def test_shared_history_retains_zero_and_marks_unselected_counts(tmp_path, monke
     )
     page = (index / "index.html").read_text(encoding="utf-8")
     assert page.count('data-shared="true"') == 2
+    assert page.count('data-version="0.23.0 (development)"') == 1
+    assert page.count('data-environment="CPython 3.14 · Linux x86_64"') == 1
     assert "private-unapproved-sidecar" not in page
 
     assert _command(monkeypatch, "compare", current, reference) == 2
@@ -277,6 +279,9 @@ def test_receive_keeps_one_run_and_rejects_stale_or_conflicting_revisions(
     report = (output / "run-1.html").read_text(encoding="utf-8")
     assert "Sentinel snapshot" in report and "DEMO-E001" in report
     assert "<dt>Errors</dt><dd>2</dd>" in report
+    index = (output / "index.html").read_text(encoding="utf-8")
+    assert 'data-version="0.23.0 (development)"' in index
+    assert 'data-environment="CPython 3.14 · Linux x86_64"' in index
 
 
 @pytest.mark.parametrize(
