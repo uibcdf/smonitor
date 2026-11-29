@@ -30,13 +30,14 @@ from ._html_report import _Redactions
 from ._sentinel_receive import (
     _DAY_NS,
     _MAX_SNAPSHOT_BYTES,
+    _TOKEN_PATTERN,
     _decode_json,
     _read_bytes,
+    _read_writer_token,
     _receive_bytes,
     _valid_key,
 )
 
-_TOKEN_PATTERN = re.compile(rb"[A-Za-z0-9_-]{32,128}\Z")
 _WRITER_NAME = re.compile(r"[a-z0-9][a-z0-9_]{0,31}\Z")
 _RECEIVE_STATUS = {
     "SMONITOR-BUNDLE-RECEIVE-BUSY": HTTPStatus.CONFLICT,
@@ -142,18 +143,6 @@ def _index_cache(inputs, stamps, previous, include_event_files, *, require_recei
     return cache
 
 
-def _writer_credential(path):
-    if path is None:
-        return None
-    try:
-        key = _read_bytes(Path(path), 256).strip()
-        if not _TOKEN_PATTERN.fullmatch(key):
-            raise ValueError
-    except (OSError, ValueError) as error:
-        raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-TOKEN") from error
-    return b"Bearer " + key
-
-
 def _writer_credentials(path):
     try:
         entries = _decode_json(_read_bytes(Path(path), 16 * 1024))
@@ -183,7 +172,11 @@ def serve_history(
     visible_days=None,
 ):
     """Watch saved snapshots from a private URL on IPv4 loopback."""
-    authorization = _writer_credential(writer_token_file)
+    authorization = (
+        b"Bearer " + _read_writer_token(writer_token_file)
+        if writer_token_file is not None
+        else None
+    )
     if writers_file is not None:
         _writer_credentials(writers_file)
     receiving = writers_file is not None or authorization is not None

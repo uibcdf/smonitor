@@ -20,6 +20,7 @@ _MAX_RECEIPT_BYTES = _MAX_SNAPSHOT_BYTES + 512
 _RUN_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
 _DAY_NS = 86_400 * 1_000_000_000
 _RETIRED = ".retired-revision"
+_TOKEN_PATTERN = re.compile(rb"[A-Za-z0-9_-]{32,128}\Z")
 
 
 def _valid_key(run, revision):
@@ -51,6 +52,16 @@ def _read_bytes(path, limit):
 
 def _decode_json(raw):
     return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
+
+
+def _read_writer_token(path):
+    try:
+        key = _read_bytes(Path(path), 256).strip()
+        if not _TOKEN_PATTERN.fullmatch(key):
+            raise ValueError
+    except (OSError, ValueError) as error:
+        raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-TOKEN") from error
+    return key
 
 
 def _receipt_snapshot(receipt):
@@ -177,16 +188,17 @@ def receive_snapshot(source, directory, *, run, revision):
     """Validate and atomically store the latest explicit revision for one local run."""
     if not _valid_key(run, revision):
         raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-KEY")
+    return _receive_bytes(_snapshot_bytes(source), directory, run=run, revision=revision)
+
+
+def _snapshot_bytes(source):
     try:
-        raw = _read_bytes(Path(source), _MAX_SNAPSHOT_BYTES)
+        return _read_bytes(Path(source), _MAX_SNAPSHOT_BYTES)
     except (OSError, ValueError) as error:
         raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-INPUT") from error
-    return _receive_bytes(raw, directory, run=run, revision=revision)
 
 
-def _receive_bytes(raw, directory, *, run, revision):
-    if not _valid_key(run, revision):
-        raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-KEY")
+def _parse_snapshot(raw):
     try:
         if not 0 < len(raw) <= _MAX_SNAPSHOT_BYTES:
             raise ValueError
@@ -195,7 +207,13 @@ def _receive_bytes(raw, directory, *, run, revision):
         raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-INPUT") from error
     if not _valid_snapshot(snapshot):
         raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-INPUT")
+    return snapshot
 
+
+def _receive_bytes(raw, directory, *, run, revision):
+    if not _valid_key(run, revision):
+        raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-KEY")
+    snapshot = _parse_snapshot(raw)
     folder = Path(directory) / f"run-{run}"
     destination = folder / "bundle.json"
     try:

@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 from contextlib import contextmanager
 from http.client import HTTPConnection
 from queue import Queue
@@ -8,7 +9,7 @@ from time import time_ns
 
 import pytest
 
-from smonitor import _html_server
+from smonitor import _html_server, cli
 
 _READER = "/test-reader/"
 _WRITER = "Bearer fixture-writer-token-not-a-real-credential"
@@ -58,7 +59,7 @@ def team_history(tmp_path, monkeypatch):
                 connection.close()
 
         try:
-            yield request
+            yield request, server.server_port
         finally:
             server.shutdown()
             runner.join(timeout=5)
@@ -78,7 +79,7 @@ def _upload(request, run, revision=1, *, body=_SNAPSHOT, token=_WRITER, **header
 
 def test_team_history_separates_reading_and_writing_and_checks_payloads(team_history):
     inbox, serve = team_history
-    with serve() as request:
+    with serve() as (request, _):
         result, empty, _ = request("GET", _READER)
         assert result == 200 and "No saved runs are visible." in empty
         assert request("GET", "/index.html", headers={"Authorization": _WRITER})[0] == 404
@@ -120,7 +121,7 @@ def test_visibility_window_expires_reference_links_without_rewriting_receipts(
     inbox, serve = team_history
     now = [time_ns()]
     monkeypatch.setattr(_html_server, "time_ns", lambda: now[0])
-    with serve(visible_days=1) as request:
+    with serve(visible_days=1) as (request, _):
         assert _upload(request, "reference")[0] == 204
         assert _upload(request, "current")[0] == 204
         reference = inbox / "run-reference" / "bundle.json"
@@ -154,7 +155,7 @@ def test_team_writer_namespaces_and_revocation(team_history, tmp_path):
     registry = tmp_path / "writers.json"
     key_a, key_b = "a" * 43, "b" * 43
     registry.write_text(json.dumps({"alpha": key_a, "beta": key_b}))
-    with serve(writer_token_file=None, writers_file=registry) as request:
+    with serve(writer_token_file=None, writers_file=registry) as (request, _):
         assert _upload(request, "alpha--analysis", token=f"Bearer {key_a}")[0] == 204
         assert _upload(request, "beta--analysis", token=f"Bearer {key_b}")[0] == 204
         assert _upload(request, "beta--analysis", 2, token=f"Bearer {key_a}")[0] == 401
@@ -170,3 +171,56 @@ def test_team_writer_namespaces_and_revocation(team_history, tmp_path):
         assert request("GET", _READER)[0] == 200
     assert json.loads((inbox / "run-alpha--analysis" / "bundle.json").read_text())["revision"] == 1
     assert json.loads((inbox / "run-beta--analysis" / "bundle.json").read_text())["revision"] == 2
+
+
+def test_send_cli_submits_and_retries_one_scoped_snapshot(
+    team_history, tmp_path, monkeypatch, capsys
+):
+    inbox, serve = team_history
+    registry = tmp_path / "writers.json"
+    key_file = tmp_path / "analysis.key"
+    key = "k" * 43
+    key_file.write_text(key, encoding="ascii")
+    registry.write_text(json.dumps({"analysis": key}), encoding="ascii")
+    input_path = tmp_path / "snapshot.json"
+    input_path.write_bytes(_SNAPSHOT)
+    with serve(writer_token_file=None, writers_file=registry) as (_, port):
+        argv = [
+            "smonitor",
+            "send",
+            str(input_path),
+            "--port",
+            str(port),
+            "--token-file",
+            str(key_file),
+            "--run",
+            "analysis--pilot",
+            "--revision",
+            "1",
+        ]
+        monkeypatch.setattr(sys, "argv", argv)
+        capsys.readouterr()
+        assert cli.main() == 0
+        assert json.loads(capsys.readouterr().out) == {"run": "analysis--pilot", "revision": 1}
+        receipt = inbox / "run-analysis--pilot" / "bundle.json"
+        original = receipt.stat().st_mtime_ns
+        assert cli.main() == 0 and receipt.stat().st_mtime_ns == original
+        capsys.readouterr()
+        argv[-3] = "other--pilot"
+        assert cli.main() == 2
+        assert "SMONITOR-BUNDLE-SEND-AUTH" in capsys.readouterr().err
+        assert not (inbox / "run-other--pilot").exists()
+
+
+def test_send_rejects_rich_input_before_connecting(tmp_path, monkeypatch):
+    from smonitor import _sentinel_send
+
+    source = tmp_path / "raw.json"
+    source.write_text('{"report":{},"argv":["private"]}', encoding="utf-8")
+
+    def unexpected_connection(*args, **kwargs):
+        pytest.fail("Malformed source reached the transport")
+
+    monkeypatch.setattr(_sentinel_send, "HTTPConnection", unexpected_connection)
+    with pytest.raises(ValueError, match="not a valid Sentinel exchange snapshot"):
+        _sentinel_send.send_snapshot(source, 8765, tmp_path / "unused.key", run="pilot", revision=1)

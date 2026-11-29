@@ -65,6 +65,14 @@ def _parse_args() -> argparse.Namespace:
     receive_parser.add_argument(
         "--revision", required=True, type=int, help="Positive revision number"
     )
+    send_parser = subparsers.add_parser(
+        "send", help="Send a prepared snapshot to a loopback receiver"
+    )
+    send_parser.add_argument("snapshot", help="Path from prepare-share")
+    send_parser.add_argument("--port", required=True, type=int, help="Loopback receiver port")
+    send_parser.add_argument("--token-file", required=True, help="Private writer token file")
+    send_parser.add_argument("--run", required=True, help="Stable run identifier")
+    send_parser.add_argument("--revision", required=True, type=int, help="Positive revision number")
     prune_parser = subparsers.add_parser(
         "prune", help="Plan the cleanup of expired Sentinel receipts"
     )
@@ -158,6 +166,20 @@ def _parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = _parse_args()
+    if args.command == "send":
+        from smonitor._diagnostics import BundleRenderError
+        from smonitor._sentinel_send import send_snapshot
+
+        try:
+            send_snapshot(
+                args.snapshot, args.port, args.token_file, run=args.run, revision=args.revision
+            )
+        except BundleRenderError as error:
+            print(f"[{error.code}] {error}", file=sys.stderr)
+            return 2
+        print(json.dumps({"run": args.run, "revision": args.revision}))
+        return 0
+
     if args.command == "prune":
         from smonitor._diagnostics import BundleRenderError
         from smonitor._sentinel_receive import prune_history

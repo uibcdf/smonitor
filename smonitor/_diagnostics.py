@@ -111,6 +111,22 @@ CODES = {
         "message": "The Sentinel receipt is unavailable or could not be checked for cleanup.",
         "user_hint": "Use the writable local receiving directory with valid Sentinel receipts.",
     },
+    "SMONITOR-BUNDLE-SEND-CONNECTION": {
+        "message": "Sentinel could not reach the local receiver.",
+        "user_hint": "Check the receiver and its loopback port before retrying the same revision.",
+    },
+    "SMONITOR-BUNDLE-SEND-AUTH": {
+        "message": "The local receiver rejected the writer credential.",
+        "user_hint": "Check the token file and the run's producer prefix.",
+    },
+    "SMONITOR-BUNDLE-SEND-CONFLICT": {
+        "message": "The local receiver reported a revision or writer conflict.",
+        "user_hint": "Check the last accepted revision and any active write before retrying.",
+    },
+    "SMONITOR-BUNDLE-SEND-REFUSED": {
+        "message": "The local receiver did not accept the snapshot.",
+        "user_hint": "Check the receiver configuration and storage before retrying.",
+    },
     "SMONITOR-BUNDLE-TEAM-RECEIPT": {
         "message": "The team history requires a validated receipt for run {run}.",
         "user_hint": "Use smonitor receive to populate the team history with prepared snapshots.",

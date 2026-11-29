@@ -222,6 +222,18 @@ second rechecks their age under the run lock and removes the eligible receipt
 files. It keeps each retired revision number so a delayed retry cannot restore
 that revision. The JSON result lists removed and skipped receipts.
 
+### Submit a prepared snapshot from a workflow
+
+```bash
+smonitor send snapshot.json --port 8765 --token-file analysis.key \
+    --run analysis--pentalanine --revision 1
+```
+
+`send` validates the compact snapshot before connecting to the local loopback
+receiver. It reads the producer token from the private file and reports the
+accepted run and revision as JSON. Use the same revision when retrying an
+identical capture, and increment it at the next workflow checkpoint.
+
 ## Privacy controls
 
 - `--drop-extra` removes the event's `extra` payload. It also omits values

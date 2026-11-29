@@ -456,6 +456,7 @@ Phase 3 — Optional remote web service (sentinel-style):
 - Receive validated snapshots in a local history with one latest revision per run.
 - Exercise independent reader and writer access on loopback and an explicit history visibility window.
 - Scope writes by producer and make on-disk cleanup explicit with retained revision floors.
+- Submit selected workflow checkpoints through an explicit loopback client.
 - backend ingests bundles (opt-in only).
 - Filter the local team history by code, recorded SMonitor version, and environment.
 - include guided diagnostics interpretation and remediation playbooks.

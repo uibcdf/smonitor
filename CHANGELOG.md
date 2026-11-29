@@ -34,6 +34,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   visibility window for received Sentinel snapshots.
 - Scope Sentinel writes to revocable producer tokens and preview or apply local
   receipt cleanup while preserving revision floors.
+- Send validated snapshots explicitly to a loopback Sentinel receiver.
 - Select identity bundle events by correlation ID for comparing attempts in a
   shared event buffer. Comparison output identifies correlation-scoped coverage.
 
