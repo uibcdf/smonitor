@@ -133,6 +133,30 @@ renders reports from saved bundles. Keep that URL private. Pass a port after
 `--serve` to choose it explicitly. Stop the server with Ctrl+C. The offline
 `--out` mode remains available when you need files to open or transfer later.
 
+### Prepare a team snapshot
+
+Review the smaller JSON snapshot from a rich local bundle before sharing it.
+
+```bash
+smonitor prepare-share run/bundle.json --out team-runs/run-01/bundle.json \
+    --allow-code MSM-ERR-ARG-001 --allow-timing trajectory.fit --include-environment
+smonitor history team-runs --reference run-01 --out team-history
+```
+
+The `smonitor.sentinel-snapshot@1` format contains the export time and
+aggregate warning, error, and retained-event totals. Each `--allow-code` adds
+the retained count for a selected code when the source provides counts. Each
+`--allow-timing` selects P95 and the available sample and call counts. The
+projection observes source code and source-name redactions. Review which
+diagnostic and timing identifiers are appropriate for the intended team.
+
+`--include-environment` adds the recorded SMonitor base version with a
+development marker when applicable, Python major/minor and implementation, and
+platform system and architecture. The default snapshot contains totals and
+time for review. Use `render --previous` or `history` to compare the selected
+counts and timings. Their comparison shows missing counts separately from
+observed zeros.
+
 ## Privacy controls
 
 - `--drop-extra` removes the event's `extra` payload. It also omits values

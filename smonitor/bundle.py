@@ -19,6 +19,8 @@ from smonitor.core.manager import get_manager
 
 _IDENTITY_BUNDLE_SCHEMA_PREFIX = "smonitor.identity-bundle"
 _IDENTITY_BUNDLE_SCHEMA = f"{_IDENTITY_BUNDLE_SCHEMA_PREFIX}@1"
+_SENTINEL_SNAPSHOT_SCHEMA_PREFIX = "smonitor.sentinel-snapshot"
+_SENTINEL_SNAPSHOT_SCHEMA = f"{_SENTINEL_SNAPSHOT_SCHEMA_PREFIX}@1"
 _IDENTITY_COMPARISON_SCHEMA = "smonitor.identity-bundle-comparison@1"
 _IDENTITY_CORRELATION_SCOPE = "correlation_id"
 _IDENTITY_COVERAGE_COUNTS = (
@@ -255,6 +257,11 @@ def compare_bundles(current_path: str | Path, previous_path: str | Path) -> Dict
     current = _load_bundle(current_path)
     previous = _load_bundle(previous_path)
     schemas = (current.get("schema"), previous.get("schema"))
+    if any(
+        isinstance(schema, str) and schema.startswith(_SENTINEL_SNAPSHOT_SCHEMA_PREFIX)
+        for schema in schemas
+    ):
+        raise BundleComparisonError()
     if any(
         isinstance(schema, str) and schema.startswith(_IDENTITY_BUNDLE_SCHEMA_PREFIX)
         for schema in schemas

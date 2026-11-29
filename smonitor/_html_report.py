@@ -12,7 +12,12 @@ from itertools import chain
 from pathlib import Path
 
 from ._diagnostics import BundleRenderError
-from .bundle import _load_bundle, _sanitize_event
+from .bundle import (
+    _SENTINEL_SNAPSHOT_SCHEMA,
+    _SENTINEL_SNAPSHOT_SCHEMA_PREFIX,
+    _load_bundle,
+    _sanitize_event,
+)
 
 _STYLE = """
   * { box-sizing: border-box; }
@@ -36,6 +41,7 @@ _STYLE = """
   .table { overflow: auto; }
   .table:focus-visible { outline: 2px solid #2359a3; outline-offset: 2px; }
   table { border-collapse: collapse; width: 100%; min-width: 40rem; text-align: left; }
+  .table[aria-labelledby$="shared-codes"] table { min-width: 0; }
   th, td { padding: .65rem .9rem; vertical-align: top; overflow-wrap: anywhere; }
   th { background: #e9eff8; color: #233c5b; text-wrap: balance; }
   td { border-top: 1px solid #dce5f0; white-space: pre-line; }
@@ -86,6 +92,8 @@ class _RunView:
     exported_at: str | None
     incidents: list
     events: list[dict]
+    shared: bool
+    provenance: tuple[tuple[str, str], ...]
 
 
 def _mapping(value):
@@ -212,13 +220,40 @@ def _table(headings, rows, *, section, empty):
     )
 
 
-def _retained_codes(summary, redact_fields):
+def _retained_codes(summary, redact_fields, *, include_zero=False):
     counts = summary.get("events_by_code")
     if "code" in redact_fields or not isinstance(counts, dict):
         return None
     if any(_count(value) is None for value in counts.values()):
         return None
-    return {code: count for code, count in counts.items() if code and code != "***" and count}
+    return {
+        code: count
+        for code, count in counts.items()
+        if code and code != "***" and (include_zero or count)
+    }
+
+
+def _shared_provenance(bundle):
+    version = _text(bundle.get("smonitor_version"))
+    if version and bundle.get("development") is True:
+        version += " (development)"
+    python = _mapping(bundle.get("python"))
+    python_label = " ".join(
+        filter(None, map(_text, (python.get("implementation"), python.get("version"))))
+    )
+    platform = _mapping(bundle.get("platform"))
+    platform_label = " ".join(
+        filter(None, map(_text, (platform.get("system"), platform.get("machine"))))
+    )
+    return tuple(
+        (label, value)
+        for label, value in (
+            ("Recorded SMonitor version", version),
+            ("Python", python_label),
+            ("Platform", platform_label),
+        )
+        if value
+    )
 
 
 def _run_view(bundle, events, redactions):
@@ -237,13 +272,16 @@ def _run_view(bundle, events, redactions):
         for row in _summary_rows(summary.get(key))
     )
     fingerprints = summary.get("events_by_fingerprint")
+    shared = bundle.get("schema") == _SENTINEL_SNAPSHOT_SCHEMA
     return _RunView(
         report=report,
         fingerprints=fingerprints if isinstance(fingerprints, dict) else None,
-        code_counts=_retained_codes(summary, redactions.fields),
+        code_counts=_retained_codes(summary, redactions.fields, include_zero=shared),
         exported_at=_text(bundle.get("generated_at")),
         incidents=_incident_rows(summary, events, samples, redactions.fields),
         events=events,
+        shared=shared,
+        provenance=_shared_provenance(bundle) if shared else (),
     )
 
 
@@ -259,11 +297,23 @@ def _run_sections(run, prefix=""):
         ("Warnings", _count(run.report.get("warnings_total"))),
         ("Errors", _count(run.report.get("errors_total"))),
         ("Retained events", _count(run.report.get("events_buffered"))),
-        ("Exported rows", len(run.events)),
     )
+    heading = "h3" if prefix else "h2"
+    if run.shared:
+        codes_id = prefix + "shared-codes"
+        table = _table(
+            ("Code", "Retained"),
+            sorted((run.code_counts or {}).items()),
+            section=codes_id,
+            empty="No diagnostic counts were selected for this snapshot.",
+        )
+        return f"""{_cards(metrics + run.provenance)}
+<section><{heading} id="{codes_id}">Shared diagnostic counts</{heading}>
+<p>Counts cover the selected codes in the retained events.</p>{table}</section>"""
+
+    metrics += (("Exported rows", len(run.events)),)
     incidents_id = prefix + "incidents"
     timeline_id = prefix + "timeline"
-    heading = "h3" if prefix else "h2"
     incidents = _table(
         ("Code", "Source", "Fingerprint", "Retained", "Exported", "Hints"),
         run.incidents,
@@ -321,6 +371,11 @@ def _load_inputs(bundle_path, events_path, *, include_event_file=False):
         raise BundleRenderError("SMONITOR-BUNDLE-RENDER-INVALID") from error
 
     events = bundle.get("events", [])
+    schema = bundle.get("schema")
+    if isinstance(schema, str) and schema.startswith(_SENTINEL_SNAPSHOT_SCHEMA_PREFIX):
+        if schema != _SENTINEL_SNAPSHOT_SCHEMA or events or events_path is not None:
+            raise BundleRenderError("SMONITOR-BUNDLE-RENDER-INVALID")
+        include_event_file = False
     if (
         not isinstance(bundle.get("report"), dict)
         or not isinstance(events, list)
@@ -349,7 +404,8 @@ def render_bundle(
     bundle, events = _load_inputs(bundle_path, events_path)
     run = _run_view(bundle, events, _Redactions.from_bundle(bundle))
     subtitle = f"Bundle exported {run.exported_at}" if run.exported_at else ""
-    return _write_document(output_path, _page("SMonitor diagnostics", subtitle, _run_sections(run)))
+    title = "Sentinel snapshot" if run.shared else "SMonitor diagnostics"
+    return _write_document(output_path, _page(title, subtitle, _run_sections(run)))
 
 
 def _write_document(output_path, document):

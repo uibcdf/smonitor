@@ -87,6 +87,14 @@ CODES = {
         "message": "The local history server is unavailable.",
         "user_hint": "Keep the server running or start it again. Omit the port to select a free one.",
     },
+    "SMONITOR-BUNDLE-SNAPSHOT-INPUT": {
+        "message": "The input could not be read as a rich support bundle.",
+        "user_hint": "Select the bundle.json from a local rich export.",
+    },
+    "SMONITOR-BUNDLE-SNAPSHOT-SELECTION": {
+        "message": "The Sentinel snapshot selection contains invalid identifiers or too many entries.",
+        "user_hint": "Select at most 128 diagnostic codes and 128 function or span names.",
+    },
     "SMONITOR-PROVIDER-INVALID": {
         "message": "Provider diagnostic declarations are invalid.",
         "user_hint": "Validate the provider's CODES and SIGNALS before registration.",

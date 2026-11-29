@@ -82,6 +82,8 @@ if (filters) {
 
 
 def _incident_comparison(current, previous, redactions):
+    if current.shared or previous.shared:
+        return _compare_shared_codes(current, previous)
     if "fingerprint" in redactions.fields:
         return '<p class="empty">Fingerprint redaction limits comparison to the run summaries.</p>'
     if any(
@@ -148,6 +150,30 @@ def _incident_comparison(current, previous, redactions):
     return (
         '<p class="scope">Counts describe retained snapshots. Each group has a code in at least '
         "one bundle.</p>" + metrics + filters + table
+    )
+
+
+def _compare_shared_codes(current, previous):
+    codes = set()
+    for run in (previous, current):
+        if run.shared:
+            codes.update(run.code_counts or {})
+    rows = []
+    for code in sorted(codes):
+        values = []
+        for run in (previous, current):
+            default = None if run.shared else 0
+            values.append(
+                run.code_counts.get(code, default) if run.code_counts is not None else None
+            )
+        before, after = values
+        change = f"{after - before:+d}" if before is not None and after is not None else None
+        rows.append((code, before, after, change))
+    return '<p class="scope">Counts cover retained events for the selected codes.</p>' + _table(
+        ("Code", "Previous", "Current", "Change"),
+        rows,
+        section="comparison-title",
+        empty="No shared diagnostic counts are available.",
     )
 
 

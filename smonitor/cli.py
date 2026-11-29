@@ -39,7 +39,26 @@ def _parse_args() -> argparse.Namespace:
     compare_parser.add_argument("current")
     compare_parser.add_argument("previous")
     compare_parser.add_argument("--format", choices=["json", "markdown"], default="json")
-    render_parser = subparsers.add_parser("render", help="Render a rich bundle as an HTML report")
+    share_parser = subparsers.add_parser(
+        "prepare-share", help="Prepare a limited local Sentinel snapshot"
+    )
+    share_parser.add_argument("bundle", help="Path to the local rich bundle JSON file")
+    share_parser.add_argument("--out", required=True, help="Path for the new snapshot JSON file")
+    share_parser.add_argument(
+        "--allow-code",
+        action="append",
+        default=[],
+        help="Select a retained code count (repeatable)",
+    )
+    share_parser.add_argument(
+        "--allow-timing", action="append", default=[], help="Select a function or span (repeatable)"
+    )
+    share_parser.add_argument(
+        "--include-environment", action="store_true", help="Include coarse runtime metadata"
+    )
+    render_parser = subparsers.add_parser(
+        "render", help="Render a saved bundle or Sentinel snapshot"
+    )
     render_parser.add_argument("bundle", help="Path to the bundle JSON file")
     render_parser.add_argument("--out", required=True, help="Path for the new HTML file")
     render_parser.add_argument(
@@ -47,7 +66,9 @@ def _parse_args() -> argparse.Namespace:
     )
     render_parser.add_argument("--previous", help="Previous rich bundle for a run comparison")
     render_parser.add_argument("--previous-events", help="Separate events.jsonl for --previous")
-    history_parser = subparsers.add_parser("history", help="View a local history of rich bundles")
+    history_parser = subparsers.add_parser(
+        "history", help="View a local history of saved snapshots"
+    )
     history_parser.add_argument("directory", help="Directory containing run folders")
     history_parser.add_argument("--reference", required=True, help="Reference run folder name")
     history_mode = history_parser.add_mutually_exclusive_group(required=True)
@@ -99,6 +120,24 @@ def _parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = _parse_args()
+    if args.command == "prepare-share":
+        from smonitor._diagnostics import BundleRenderError
+        from smonitor._sentinel_snapshot import prepare_snapshot
+
+        try:
+            path = prepare_snapshot(
+                args.bundle,
+                args.out,
+                allowed_codes=args.allow_code,
+                allowed_timings=args.allow_timing,
+                environment=args.include_environment,
+            )
+        except BundleRenderError as error:
+            print(f"[{error.code}] {error}", file=sys.stderr)
+            return 2
+        print(path)
+        return 0
+
     if args.command == "render":
         from smonitor._diagnostics import BundleRenderError
 

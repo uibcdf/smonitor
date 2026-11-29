@@ -30,6 +30,7 @@ from ._html_report import (
     _timestamp_order,
     _write_document,
 )
+from .bundle import _SENTINEL_SNAPSHOT_SCHEMA
 
 _INDEX_STYLE = """
   .run-filter { margin-bottom: 1rem; }
@@ -198,14 +199,18 @@ function filterRuns() {
   for (const run of runs) {
     const detail = run.querySelector('.code-matches');
     const data = run.dataset.codeCounts;
-    if (query && data === undefined) unavailable += 1;
 
     let count = 0;
+    let covered = !run.dataset.shared;
     if (query && data !== undefined) {
       for (const [code, events] of Object.entries(JSON.parse(data))) {
-        if (code.toUpperCase().includes(query)) count += events;
+        if (code.toUpperCase().includes(query)) {
+          count += events;
+          covered = true;
+        }
       }
     }
+    if (query && (data === undefined || !covered)) unavailable += 1;
     if (count > 0) matches += 1;
     run.hidden = Boolean(query) && count === 0;
     detail.hidden = count === 0;
@@ -282,9 +287,10 @@ class _IndexRun:
     facts: tuple[tuple[str, int | str | None], ...]
     code_counts: dict[str, int] | None
     timings: dict
+    shared: bool
 
 
-def _summarize_run(report, exported_at, code_counts):
+def _summarize_run(report, exported_at, code_counts, shared):
     timings = _mapping(report.get("timings"))
     profiling = (
         "Available" if any(_p95(timing) is not None for timing in timings.values()) else None
@@ -295,14 +301,20 @@ def _summarize_run(report, exported_at, code_counts):
         ("Retained events", _count(report.get("events_buffered"))),
         ("Profiling", profiling),
     )
-    return _IndexRun(exported_at, facts, code_counts, _timing_data(timings))
+    return _IndexRun(exported_at, facts, code_counts, _timing_data(timings), shared)
 
 
 def _read_index_run(name, path, include_event_files):
     bundle, _ = _read_run(name, path, include_event_files)
     report = bundle["report"]
     summary = {**report, **_mapping(bundle.get("triage"))}
-    run = _summarize_run(report, _text(bundle.get("generated_at")), _retained_codes(summary, ()))
+    shared = bundle.get("schema") == _SENTINEL_SNAPSHOT_SCHEMA
+    run = _summarize_run(
+        report,
+        _text(bundle.get("generated_at")),
+        _retained_codes(summary, (), include_zero=shared),
+        shared,
+    )
     return run, _Redactions.from_bundle(bundle)
 
 
@@ -325,10 +337,13 @@ def _run_card(name, run, details_file, comparison_file, *, profiling_hidden, cod
         if not profiling_hidden and run.timings
         else ""
     )
+    shared_attr = ' data-shared="true"' if run.shared else ""
+    provenance = "<p>Shared snapshot</p>" if run.shared else ""
 
     return f"""
-<li class="{style}"{codes}{timing_attr}>
+<li class="{style}"{codes}{timing_attr}{shared_attr}>
   <div class="run-title"><h3>{escape(name)}</h3><p>Exported {_html(run.exported_at)}</p></div>
+  {provenance}
   <dl class="run-facts">{metrics}</dl>
   <p class="code-matches" hidden></p>
   <div class="run-actions"><a href="{details_file}">View run</a>{action}</div>
@@ -374,9 +389,8 @@ def _index_page(views, reference, links, redactions, *, refresh_script="", statu
 
 def _details_page(name, run, comparison_file):
     link = f'<a href="{comparison_file}">Compare with reference</a>' if comparison_file else ""
-    return _page(
-        "SMonitor diagnostics", name, _history_nav(link) + _run_sections(run), style=_INDEX_STYLE
-    )
+    title = "Sentinel snapshot" if run.shared else "SMonitor diagnostics"
+    return _page(title, name, _history_nav(link) + _run_sections(run), style=_INDEX_STYLE)
 
 
 def _compare_page(name, reference, views, redactions, details_file):
@@ -421,7 +435,9 @@ def render_history(directory, reference, output_dir, *, include_event_files=Fals
                 destination / "index.html",
                 _index_page(
                     {
-                        name: _summarize_run(run.report, run.exported_at, run.code_counts)
+                        name: _summarize_run(
+                            run.report, run.exported_at, run.code_counts, run.shared
+                        )
                         for name, run in views.items()
                     },
                     reference,
