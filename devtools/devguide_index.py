@@ -73,8 +73,11 @@ def render(queue: Path) -> str:
 
     for path, fields in sorted(entries, key=sort_key):
         issue = fields.get("issue", "")
-        number = issue.rpartition("#")[2]
-        link = f"[{issue}](https://github.com/{issue.replace('#', '/issues/')})" if number else ""
+        repository, _, number = issue.rpartition("#")
+        link = ""
+        if repository and number:
+            host = "git.uibcdf.org" if repository == "MolI/smonitor" else "github.com"
+            link = f"[{issue}](https://{host}/{repository}/issues/{number})"
         rows.append(
             f"| [`{path.name}`]({path.name}) | `{fields.get('status', '')}` | {link} "
             f"| {fields.get('summary', '')} |"

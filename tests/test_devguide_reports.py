@@ -1,9 +1,7 @@
 """Every devguide report carries valid front matter, and the indexes are current.
 
-`devguide/reporting_protocol.md` is normative and adopts the MolSysSuite
-reporting vocabulary unchanged, which is what makes `uibcdf/<repo>#<number>` a
-reliable reference in every direction. A vocabulary only means the same thing
-everywhere if something checks it, and prose does not.
+`devguide/reporting_protocol.md` defines the local issue references and adopts
+the MolSysSuite reporting vocabulary.
 
 MolSysMT runs these checks from a script in its release gate. Our gate is
 `pytest`, so they live here and run on every pull request with no extra wiring.
@@ -28,7 +26,7 @@ VERIFICATIONS = {"reproduced", "measured", "inspected", "upstream", "asserted"}
 SEVERITIES = {"critical", "high", "medium", "low"}
 
 REQUIRED = ("summary", "issue", "status", "opened", "verification", "area")
-#: `uibcdf/<repo>#<n>`, and the upstream forms a blocker may legitimately take.
+#: Qualified issue references for Forgejo, GitHub, and upstream blockers.
 ISSUE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#\d+$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 PYTHON_IDENTIFIER = re.compile(r"^[A-Za-z_]\w*$")
@@ -218,21 +216,47 @@ def test_a_closed_report_lives_in_the_archive(path: Path) -> None:
         assert path.parent.name != "archive", f"{rel(path)} is {status} and is not closed"
 
 
-def test_the_generated_indexes_are_current() -> None:
-    """`devtools/devguide_index.py --check` renders each queue and compares."""
+@pytest.fixture
+def devguide_index():
     import importlib.util
-    import io
-    from contextlib import redirect_stdout
 
     spec = importlib.util.spec_from_file_location(
         "devguide_index", ROOT / "devtools" / "devguide_index.py"
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    return module
+
+
+def test_the_generated_indexes_are_current(devguide_index) -> None:
+    """`devtools/devguide_index.py --check` renders each queue and compares."""
+    import io
+    from contextlib import redirect_stdout
+
     buffer = io.StringIO()
     with redirect_stdout(buffer):
-        stale = [q for q in module.QUEUES if not module.apply(DEVGUIDE / q, check=True)]
+        stale = [
+            queue
+            for queue in devguide_index.QUEUES
+            if not devguide_index.apply(DEVGUIDE / queue, check=True)
+        ]
     assert not stale, "run `python devtools/devguide_index.py`: " + buffer.getvalue().strip()
+
+
+@pytest.mark.parametrize(
+    ("issue", "url"),
+    [
+        ("MolI/smonitor#123", "https://git.uibcdf.org/MolI/smonitor/issues/123"),
+        ("uibcdf/smonitor#123", "https://github.com/uibcdf/smonitor/issues/123"),
+    ],
+)
+def test_generated_index_links_to_issue_tracker(devguide_index, tmp_path: Path, issue, url) -> None:
+    (tmp_path / "report.md").write_text(
+        f"---\nsummary: Example report.\nissue: {issue}\nstatus: open\n---\n",
+        encoding="utf-8",
+    )
+
+    assert f"[{issue}]({url})" in devguide_index.render(tmp_path)
 
 
 def test_pytest_guard_rejects_a_missing_file(tmp_path: Path) -> None:

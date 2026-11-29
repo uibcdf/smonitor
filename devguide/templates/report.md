@@ -1,6 +1,6 @@
 ---
 summary: One line, present tense. Becomes the issue title.
-issue: uibcdf/smonitor#000
+issue: MolI/smonitor#000
 status: open
 opened: 2026-01-01
 closed:
@@ -24,7 +24,9 @@ One template for both queues. The directory decides which this is:
   pending_bugs/       a defect. `severity` is required.
   pending_proposals/  work not yet part of the contract. Remove `severity`.
 
-Open the issue first, to obtain the number — `issue:` must not stay at #000.
+Open the issue first and replace the placeholder with its qualified reference.
+Use MolI/smonitor#<number> for internal Forgejo issues and
+uibcdf/smonitor#<number> for public GitHub reports.
 
 The three sections below are the same spine the issue carries, expanded. Delete
 this comment and any section that genuinely does not apply, but do not delete a

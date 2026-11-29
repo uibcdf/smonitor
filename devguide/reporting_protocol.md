@@ -3,15 +3,10 @@
 How a defect or a proposal enters this project, is worked on, and is closed.
 
 This document is normative. It governs `pending_bugs/`, `pending_proposals/`,
-`archive/`, and the GitHub issue board.
+`archive/`, and the associated issue lifecycle.
 
-The vocabulary below is **not ours**. It is the MolSysSuite reporting vocabulary,
-defined in [`uibcdf/molsysmt`'s `devguide/reporting_protocol.md`][msm] and adopted
-here without adapting a word, which is the only thing that makes
-`uibcdf/<repo>#<number>` a reliable reference in every direction. Where we differ
-is stated at the end, and it is about tooling, not vocabulary.
-
-[msm]: https://github.com/uibcdf/molsysmt/blob/main/devguide/reporting_protocol.md
+The reporting vocabulary follows the
+[MolSysSuite guide](../MOLSYSSUITE_GUIDE.md#reporting-ownership-and-records).
 
 ## The rule
 
@@ -33,12 +28,21 @@ closing comment states the final truth.
 
 ## Identity
 
-The issue number is the stable identity of a theme. Filenames are local names and
-may change; issue numbers may not.
+The qualified issue reference is the stable identity of a theme. Filenames may
+change as reports move between queues and the archive.
 
-Cross-repository references use `uibcdf/<repo>#<number>`, never a path into
-another repository's `devguide/`. A path breaks silently when the other side
-renames or archives.
+For new internal work, open the issue in private Forgejo and record
+`MolI/smonitor#<number>` in front matter. For public reports, use GitHub and
+`uibcdf/smonitor#<number>`. Follow the applicable MolSysSuite requirements for
+suite and cross-component reporting. The tracker links and imported issue
+mappings are in [Issue tracking](ISSUE_TRACKING.md).
+
+Preserve the original GitHub references in existing records. Use the migration
+table to find the Forgejo thread for follow-up on an imported internal issue.
+
+Cross-repository references use the owning repository's qualified issue reference.
+Use a full issue URL in prose when linking across trackers. Paths into another
+repository's `devguide/` can break when reports move.
 
 This is not theoretical here. On 2026-09-06 a decision record was filed at
 `devguide/decisions/hint_ownership_on_catalog_instances.md` and referenced by
@@ -49,7 +53,7 @@ demonstrated at our own expense.
 ## Front matter
 
 Every document under `pending_bugs/`, `pending_proposals/` or `archive/` begins
-with YAML front matter:
+with YAML front matter. This example uses a historical GitHub reference.
 
 ```yaml
 ---
@@ -71,7 +75,7 @@ supersedes: []
 | field | required | meaning |
 |---|---|---|
 | `summary` | always | One line. Feeds the generated indexes and the issue title. |
-| `issue` | always | `uibcdf/<repo>#<number>`. |
+| `issue` | always | Qualified issue reference as described under [Identity](#identity). |
 | `status` | always | See below. |
 | `opened` | always | ISO date the document was filed. |
 | `closed` | when not open | ISO date the status left the open set. |
@@ -117,7 +121,7 @@ verified. It makes the debt visible instead of letting a claim read as a finding
 
 ## Filing
 
-1. **Open the issue first**, to obtain the number.
+1. **Open the issue first** in the tracker for this work to obtain the number.
 2. **Write the document** from [`templates/report.md`](templates/report.md), with
    `issue:` filled in. One template serves both queues; the directory decides
    whether it is a defect or a proposal.
@@ -163,7 +167,8 @@ addressability, not relevance; the resolution must explain why the selected asse
 protects the reported failure mechanism. See `MOLSYSSUITE_GUIDE.md` and the canonical
 `uibcdf/molsyssuite` reporting protocol for the complete contract.
 2. Move the document to `archive/`.
-3. Close the issue with a three-line comment:
+3. Close the issue in its tracker using the comment format below. For an
+   imported internal issue, use its mapped Forgejo thread.
 
 ```
 Fixed in 25eb18e — fix(core): resolve a catalog message in every profile
@@ -199,8 +204,8 @@ A claim that turns out to be false is corrected, not left standing.
 | state, zero or one | `in-progress`, `blocked`, `partial` | derived from `status` |
 | triage | `needs-triage` | by hand, on arrival from outside |
 
-No state label means open and unstarted. There is no `done` label: GitHub closes
-issues.
+An open issue without a state label is unstarted. Closing the issue in its
+tracker records completion.
 
 ## Indexes are generated
 
@@ -217,6 +222,9 @@ The head is judgement and is written. The block is data. Maintaining a
 hand-written list of documents that already describe themselves is two
 authoritative lists, which is the drift this repository has spent its time
 removing elsewhere.
+
+The generator links `MolI/smonitor` issue references to Forgejo and GitHub
+references to GitHub.
 
 ```bash
 python devtools/devguide_index.py           # write
@@ -238,8 +246,8 @@ Three differences, all about tooling. The vocabulary is unmodified.
 2. **The archive is flat**, as in MolSysViewer. We have few documents, and moving
    them later breaks references — the argument this protocol makes for issue
    numbers over paths applies to our own files too.
-3. **The board is worked by hand.** No script writes the opening or closing
-   comment: that is where the judgement is, and a script would write it badly.
+3. **The issue lifecycle is managed by hand.** Contributors write the opening
+   and closing comments in the relevant tracker.
 
 ## Security
 

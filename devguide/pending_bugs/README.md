@@ -2,11 +2,10 @@
 
 Confirmed or reproducible defects in current SMonitor behaviour.
 
-Every entry is filed and closed under
-[`../reporting_protocol.md`](../reporting_protocol.md): it carries front matter,
-is tracked by a GitHub issue, and closes only when it names the test that fails
-if the defect returns. A resolved entry moves to [`../archive/`](../archive/) —
-it is not deleted, because deleting breaks every reference into it.
+Every entry carries front matter and links to its issue under the
+[reporting protocol](../reporting_protocol.md). A bug closes only when it names
+the test that fails if the defect returns. A resolved entry moves to
+[`../archive/`](../archive/) to preserve its record.
 
 A document here is the analysis: what was measured, what was refuted, and what
 the residue is. The issue carries the state. When the two disagree, the document
