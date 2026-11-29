@@ -2,23 +2,24 @@
 
 from __future__ import annotations
 
-import json
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from functools import partial
 from html import escape
 from itertools import chain
 from pathlib import Path
 
-from ._diagnostics import BundleRenderError
-from .bundle import (
-    _SENTINEL_RECEIPT_SCHEMA,
-    _SENTINEL_SNAPSHOT_SCHEMA,
-    _SENTINEL_SNAPSHOT_SCHEMA_PREFIX,
-    _load_bundle,
-    _sanitize_event,
+from ._bundle_input import (
+    _bundle_summary,
+    _incident_samples,
+    _load_inputs,
+    _mapping,
+    _Redactions,
+    _summary_rows,
 )
+from ._diagnostics import BundleRenderError
+from ._guidance import _Guidance, _load_guidance, _matching_guidance
+from .bundle import _SENTINEL_SNAPSHOT_SCHEMA
 
 _STYLE = """
   * { box-sizing: border-box; }
@@ -49,6 +50,9 @@ _STYLE = """
   tbody tr:nth-child(even) { background: #f7f9fc; }
   .identity { font: .875rem/1.5 ui-monospace, monospace; }
   .empty { margin: 0; color: #405574; }
+  .guidance { padding-left: 1.5rem; overflow-wrap: anywhere; }
+  .guidance li + li { margin-top: 1rem; }
+  .guidance p { margin: .25rem 0; white-space: pre-line; }
 """
 
 
@@ -57,32 +61,6 @@ class _Incident:
     code: str
     source: str | None = None
     hints: set[str] = field(default_factory=set)
-
-
-@dataclass(frozen=True)
-class _Redactions:
-    fields: tuple[str, ...]
-    drop_extra: bool
-    drop_context: bool
-
-    @classmethod
-    def from_bundle(cls, bundle):
-        policy = _mapping(bundle.get("redactions"))
-        fields = policy.get("redact_fields")
-        return cls(
-            tuple(path for path in fields if isinstance(path, str))
-            if isinstance(fields, list)
-            else (),
-            policy.get("drop_extra") is True,
-            policy.get("drop_context") is True,
-        )
-
-    def combine(self, other):
-        return _Redactions(
-            tuple(dict.fromkeys((*self.fields, *other.fields))),
-            self.drop_extra or other.drop_extra,
-            self.drop_context or other.drop_context,
-        )
 
 
 @dataclass
@@ -95,15 +73,7 @@ class _RunView:
     events: list[dict]
     shared: bool
     provenance: tuple[tuple[str, str], ...]
-
-
-def _mapping(value):
-    return value if isinstance(value, dict) else {}
-
-
-def _summary_rows(value):
-    if isinstance(value, list):
-        yield from (row for row in value if isinstance(row, dict))
+    guidance: tuple[_Guidance, ...]
 
 
 def _text(value):
@@ -257,23 +227,17 @@ def _shared_provenance(bundle):
     )
 
 
-def _run_view(bundle, events, redactions):
+def _run_view(bundle, events, redactions, *, guidance=None):
     report = bundle["report"]
-    summary = {**report, **_mapping(bundle.get("triage"))}
-    sanitize = partial(
-        _sanitize_event,
-        drop_extra=redactions.drop_extra,
-        drop_context=redactions.drop_context,
-        redact_fields=redactions.fields,
-    )
-    events = sorted((sanitize(event) for event in events), key=_event_order)
-    samples = (
-        sanitize(row)
-        for key in ("blocking_incidents", "actionable_incidents")
-        for row in _summary_rows(summary.get(key))
-    )
+    summary = _bundle_summary(bundle)
+    events = sorted(map(redactions.sanitize_event, events), key=_event_order)
+    samples = map(redactions.sanitize_event, _incident_samples(summary))
     fingerprints = summary.get("events_by_fingerprint")
     shared = bundle.get("schema") == _SENTINEL_SNAPSHOT_SCHEMA
+    matches = ()
+    if guidance and not shared:
+        samples = tuple(samples)
+        matches, _ = _matching_guidance(chain(events, samples), guidance)
     return _RunView(
         report=report,
         fingerprints=fingerprints if isinstance(fingerprints, dict) else None,
@@ -283,6 +247,7 @@ def _run_view(bundle, events, redactions):
         events=events,
         shared=shared,
         provenance=_shared_provenance(bundle) if shared else (),
+        guidance=matches,
     )
 
 
@@ -291,6 +256,28 @@ def _cards(metrics):
         f"<div><dt>{escape(label)}</dt><dd>{_html(value)}</dd></div>" for label, value in metrics
     )
     return f'<dl class="metrics">{content}</dl>'
+
+
+def _guidance_section(rules, heading, section_id):
+    if not rules:
+        return ""
+    rows = []
+    for rule in rules:
+        link = ""
+        if rule.documentation:
+            url = escape(rule.documentation, quote=True)
+            link = f'<a href="{url}" rel="noreferrer">Documentation</a>'
+        rows.append(
+            f'<li><code class="identity">{escape(rule.code)}</code> · '
+            f'<code class="identity">{escape(rule.source)}</code> · '
+            f'<code class="identity">{escape(rule.argument)}</code>'
+            f"<p>{escape(rule.action)}</p>{link}</li>"
+        )
+    return (
+        f'<section aria-labelledby="{section_id}">'
+        f'<{heading} id="{section_id}">Diagnostic guidance</{heading}>'
+        f'<ul class="guidance">{"".join(rows)}</ul></section>'
+    )
 
 
 def _run_sections(run, prefix=""):
@@ -329,6 +316,7 @@ def _run_sections(run, prefix=""):
         empty="No exported event rows available.",
     )
     return f"""{_cards(metrics)}
+{_guidance_section(run.guidance, heading, prefix + "guidance")}
 <section><{heading} id="{incidents_id}">Grouped incidents</{heading}>{incidents}</section>
 <section><{heading} id="{timeline_id}">Exported events</{heading}>{timeline}</section>"""
 
@@ -365,54 +353,18 @@ def _page(title, subtitle, content, *, style="", script="", local_refresh=False)
 """
 
 
-def _load_inputs(bundle_path, events_path, *, include_event_file=False, require_receipt=False):
-    try:
-        bundle = _load_bundle(bundle_path)
-    except (OSError, ValueError, RecursionError) as error:
-        raise BundleRenderError("SMONITOR-BUNDLE-RENDER-INVALID") from error
-
-    if bundle.get("schema") == _SENTINEL_RECEIPT_SCHEMA:
-        from ._sentinel_receive import _receipt_snapshot
-
-        try:
-            bundle = _receipt_snapshot(bundle)
-        except ValueError as error:
-            raise BundleRenderError("SMONITOR-BUNDLE-RENDER-INVALID") from error
-    elif require_receipt:
-        raise BundleRenderError("SMONITOR-BUNDLE-RENDER-INVALID")
-    events = bundle.get("events", [])
-    schema = bundle.get("schema")
-    if isinstance(schema, str) and schema.startswith(_SENTINEL_SNAPSHOT_SCHEMA_PREFIX):
-        if schema != _SENTINEL_SNAPSHOT_SCHEMA or events or events_path is not None:
-            raise BundleRenderError("SMONITOR-BUNDLE-RENDER-INVALID")
-        include_event_file = False
-    if (
-        not isinstance(bundle.get("report"), dict)
-        or not isinstance(events, list)
-        or (events_path is not None and events)
-    ):
-        raise BundleRenderError("SMONITOR-BUNDLE-RENDER-INVALID")
-    try:
-        if include_event_file and not events and events_path is None:
-            sibling = Path(bundle_path).with_name("events.jsonl")
-            if sibling.is_file():
-                events_path = sibling
-        if events_path is not None:
-            with Path(events_path).open(encoding="utf-8") as stream:
-                events = [json.loads(line) for line in stream if line.strip()]
-    except (OSError, ValueError, RecursionError) as error:
-        raise BundleRenderError("SMONITOR-BUNDLE-RENDER-INVALID") from error
-    if any(not isinstance(event, dict) for event in events):
-        raise BundleRenderError("SMONITOR-BUNDLE-RENDER-INVALID")
-    return bundle, events
-
-
 def render_bundle(
-    bundle_path: str | Path, output_path: str | Path, *, events_path: str | Path | None = None
+    bundle_path: str | Path,
+    output_path: str | Path,
+    *,
+    events_path: str | Path | None = None,
+    guidance_path: str | Path | None = None,
 ) -> Path:
     """Write a new HTML report from one rich bundle and its optional event rows."""
     bundle, events = _load_inputs(bundle_path, events_path)
-    run = _run_view(bundle, events, _Redactions.from_bundle(bundle))
+    run = _run_view(
+        bundle, events, _Redactions.from_bundle(bundle), guidance=_load_guidance(guidance_path)
+    )
     subtitle = f"Bundle exported {run.exported_at}" if run.exported_at else ""
     title = "Sentinel snapshot" if run.shared else "SMonitor diagnostics"
     return _write_document(output_path, _page(title, subtitle, _run_sections(run)))

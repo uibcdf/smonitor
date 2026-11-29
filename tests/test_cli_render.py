@@ -154,6 +154,237 @@ def test_render_directory_export_reads_explicit_event_file_only(
     assert "Uncoded status" in page
 
 
+@pytest.fixture
+def guidance_file(tmp_path):
+    rule = {
+        "code": "DEMO-E001",
+        "source": "demo.contacts",
+        "argument": "threshold",
+        "action": "Use the distance approved in the <protocol> & rerun.",
+        "documentation": "https://example.org/contacts?a=1&b=2",
+    }
+    path = tmp_path / "guidance.json"
+    path.write_text(json.dumps([rule]), encoding="utf-8")
+    return path, rule
+
+
+def _run_guidance(monkeypatch, bundle, rules, *options):
+    monkeypatch.setattr(
+        sys, "argv", ["smonitor", "guidance", str(bundle), "--rules", str(rules), *options]
+    )
+    return cli.main()
+
+
+@pytest.mark.parametrize("include_events", [True, False])
+def test_render_guidance_matches_once_from_rows_or_incident_samples(
+    tmp_path, monkeypatch, capsys, guidance_file, include_events
+):
+    guide, rule = guidance_file
+    manager = smonitor.configure(profile="user", handlers=[], event_buffer_size=8)
+    for _ in range(2):
+        manager.emit(
+            "ERROR",
+            "Invalid cutoff",
+            code=rule["code"],
+            source=rule["source"],
+            extra={"argument": rule["argument"]},
+        )
+    bundle = write_bundle(tmp_path / "bundle.json", include_events=include_events)
+    plain = tmp_path / "plain.html"
+    guided = tmp_path / "guided.html"
+
+    assert _run_render(monkeypatch, bundle, plain) == 0
+    assert "Diagnostic guidance" not in plain.read_text(encoding="utf-8")
+    assert _run_render(monkeypatch, bundle, guided, "--guidance", str(guide)) == 0
+    page = guided.read_text(encoding="utf-8")
+    assert 'id="guidance">Diagnostic guidance' in page
+    assert page.count(escape(rule["action"])) == 1
+    assert rule["action"] not in page
+    assert f'href="{escape(rule["documentation"])}" rel="noreferrer"' in page
+    capsys.readouterr()
+
+    assert _run_guidance(monkeypatch, bundle, guide) == 0
+    response = capsys.readouterr()
+    result = json.loads(response.out)
+    assert result["schema"] == "smonitor.bundle-guidance@1"
+    assert result["matches"] == [rule]
+    assert result["coverage"] == {
+        "event_rows": 2 if include_events else 0,
+        "incident_samples": 2,
+        "visible_selectors": 4 if include_events else 2,
+    }
+    assert "Invalid cutoff" not in response.out and response.err == ""
+
+
+def test_guidance_json_respects_sidecar_opt_in_and_bundle_redactions(
+    tmp_path, monkeypatch, capsys, guidance_file
+):
+    guide, rule = guidance_file
+    manager = smonitor.configure(profile="user", handlers=[], event_buffer_size=8)
+    manager.emit(
+        "WARNING",
+        "Private warning details",
+        code=rule["code"],
+        source=rule["source"],
+        extra={"argument": rule["argument"], "value": "private value"},
+    )
+    directory = write_bundle(tmp_path / "run")
+    bundle = directory / "bundle.json"
+    events = directory / "events.jsonl"
+
+    assert _run_guidance(monkeypatch, bundle, guide) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["matches"] == []
+    assert summary["coverage"] == {"event_rows": 0, "incident_samples": 0, "visible_selectors": 0}
+
+    assert _run_guidance(monkeypatch, bundle, guide, "--events", str(events)) == 0
+    response = capsys.readouterr()
+    assert json.loads(response.out)["matches"] == [rule]
+    assert "Private warning details" not in response.out and "private value" not in response.out
+
+    masked = json.loads(bundle.read_text(encoding="utf-8"))
+    masked.setdefault("redactions", {})["redact_fields"] = ["extra.argument"]
+    bundle.write_text(json.dumps(masked), encoding="utf-8")
+
+    assert _run_guidance(monkeypatch, bundle, guide, "--events", str(events)) == 0
+    redacted = json.loads(capsys.readouterr().out)
+    assert redacted["matches"] == []
+    assert redacted["coverage"] == {"event_rows": 1, "incident_samples": 0, "visible_selectors": 0}
+
+
+def test_guidance_command_uses_rich_bundle_without_importing_html(tmp_path, guidance_file):
+    guide, _ = guidance_file
+    bundle = write_bundle(tmp_path / "bundle.json")
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; from smonitor.cli import main; status = main(); "
+            "assert not any(name.startswith('smonitor._html_') for name in sys.modules); "
+            "raise SystemExit(status)",
+            "guidance",
+            str(bundle),
+            "--rules",
+            str(guide),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["matches"] == []
+
+
+@pytest.mark.parametrize("redact", [None, "code", "source", "extra", "extra.argument"])
+def test_comparison_guidance_requires_full_visible_match_for_each_run(
+    tmp_path, monkeypatch, guidance_file, redact
+):
+    guide, rule = guidance_file
+    manager = smonitor.configure(profile="user", handlers=[], event_buffer_size=8)
+    manager.emit(
+        "ERROR",
+        "Original error",
+        code=rule["code"],
+        source=rule["source"],
+        extra={"argument": rule["argument"]},
+    )
+    previous = write_bundle(tmp_path / "previous.json")
+    manager.configure(event_buffer_size=0)
+    manager.configure(event_buffer_size=8)
+    for code, source, argument in (
+        ("DEMO-E002", rule["source"], rule["argument"]),
+        (rule["code"], "demo.other", rule["argument"]),
+        (rule["code"], rule["source"], "selection"),
+        (rule["code"], rule["source"], ["invalid argument field"]),
+    ):
+        manager.emit("ERROR", "Other error", code=code, source=source, extra={"argument": argument})
+    current = write_bundle(tmp_path / "current.json", redact_fields=[redact] if redact else None)
+    output = tmp_path / "compare.html"
+
+    assert (
+        _run_render(
+            monkeypatch, current, output, "--previous", str(previous), "--guidance", str(guide)
+        )
+        == 0
+    )
+    page = output.read_text(encoding="utf-8")
+    assert "#current-guidance" not in page
+    if redact:
+        assert "Diagnostic guidance" not in page
+        assert escape(rule["action"]) not in page
+    else:
+        assert 'href="#previous-guidance"' in page
+        assert 'id="previous-guidance">Diagnostic guidance' in page
+        assert page.count(escape(rule["action"])) == 1
+
+
+def test_shared_snapshot_guidance_cannot_match_an_aggregate_code(
+    tmp_path, monkeypatch, capsys, guidance_file
+):
+    from smonitor._sentinel_snapshot import prepare_snapshot
+
+    guide, rule = guidance_file
+    manager = smonitor.configure(profile="user", handlers=[], event_buffer_size=8)
+    manager.emit(
+        "ERROR",
+        "Invalid cutoff",
+        code=rule["code"],
+        source=rule["source"],
+        extra={"argument": rule["argument"]},
+    )
+    bundle = write_bundle(tmp_path / "bundle.json")
+    shared = prepare_snapshot(bundle, tmp_path / "snapshot.json", allowed_codes=[rule["code"]])
+    output = tmp_path / "shared.html"
+
+    assert _run_render(monkeypatch, shared, output, "--guidance", str(guide)) == 0
+    page = output.read_text(encoding="utf-8")
+    assert "Shared diagnostic counts" in page and rule["code"] in page
+    assert "Diagnostic guidance" not in page and escape(rule["action"]) not in page
+    capsys.readouterr()
+    identity = smonitor.export_identity_bundle(tmp_path / "identity.json")
+    for path in (shared, identity, tmp_path / "missing.json"):
+        assert _run_guidance(monkeypatch, path, guide) == 2
+        response = capsys.readouterr()
+        assert "SMONITOR-BUNDLE-GUIDANCE-INPUT" in response.err and response.out == ""
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        "malformed",
+        "missing",
+        "duplicate",
+        "unknown field",
+        "redacted code",
+        "http://example.org",
+        "javascript:alert(1)",
+        "https://[bad]",
+    ],
+)
+def test_render_rejects_invalid_local_guidance(
+    tmp_path, monkeypatch, capsys, guidance_file, invalid
+):
+    guide, rule = guidance_file
+    if invalid == "missing":
+        guide.unlink()
+    elif invalid == "malformed":
+        guide.write_text("{", encoding="utf-8")
+    else:
+        records = {
+            "duplicate": [rule, rule],
+            "unknown field": [{**rule, "private": "untrusted payload"}],
+            "redacted code": [{**rule, "code": "***"}],
+        }.get(invalid, [{**rule, "documentation": invalid}])
+        guide.write_text(json.dumps(records), encoding="utf-8")
+    bundle = write_bundle(tmp_path / "bundle.json")
+    output = tmp_path / "report.html"
+
+    assert _run_render(monkeypatch, bundle, output, "--guidance", str(guide)) == 2
+    error = capsys.readouterr().err
+    assert "SMONITOR-BUNDLE-GUIDANCE-INVALID" in error
+    assert "untrusted payload" not in error
+    assert not output.exists()
+
+
 @pytest.mark.parametrize("contents", ["{", "[]", '{"report": {}, "events": [42]}', None])
 def test_render_rejects_invalid_or_identity_bundles(tmp_path, monkeypatch, capsys, contents):
     bundle = tmp_path / "bundle.json"
@@ -378,6 +609,83 @@ def test_history_event_file_opt_in_preserves_inline_rows(tmp_path, monkeypatch):
     )
 
 
+def test_history_guidance_is_local_to_details_and_uses_optional_event_files(
+    tmp_path, monkeypatch, guidance_file
+):
+    guide, rule = guidance_file
+    reports = tmp_path / "reports"
+    manager = smonitor.configure(profile="user", handlers=[], event_buffer_size=8)
+    write_bundle(reports / "corrected" / "bundle.json")
+    manager.emit(
+        "WARNING",
+        "Invalid cutoff",
+        code=rule["code"],
+        source=rule["source"],
+        extra={"argument": rule["argument"]},
+    )
+    failed = write_bundle(reports / "failed")
+    bundle_path = failed / "bundle.json"
+    bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
+    bundle["generated_at"] = "2099-01-01T00:00:00Z"
+    bundle_path.write_text(json.dumps(bundle), encoding="utf-8")
+
+    plain = tmp_path / "plain"
+    summary = tmp_path / "summary"
+    guided = tmp_path / "guided"
+    assert _run_history(monkeypatch, reports, "corrected", plain, "--include-event-files") == 0
+    assert _run_history(monkeypatch, reports, "corrected", summary, "--guidance", str(guide)) == 0
+    assert (
+        _run_history(
+            monkeypatch,
+            reports,
+            "corrected",
+            guided,
+            "--guidance",
+            str(guide),
+            "--include-event-files",
+        )
+        == 0
+    )
+
+    assert (guided / "index.html").read_bytes() == (plain / "index.html").read_bytes()
+    action = escape(rule["action"])
+    assert action not in (summary / "run-1.html").read_text(encoding="utf-8")
+    assert action in (guided / "run-1.html").read_text(encoding="utf-8")
+    assert action not in (guided / "run-2.html").read_text(encoding="utf-8")
+    comparison = (guided / "compare-1.html").read_text(encoding="utf-8")
+    assert 'href="#current-guidance"' in comparison and action in comparison
+    assert 'href="#previous-guidance"' not in comparison
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_history_validates_guidance_before_starting(tmp_path, monkeypatch, capsys, live):
+    reports = tmp_path / "reports"
+    write_bundle(reports / "reference" / "bundle.json")
+    output = tmp_path / "history"
+    invalid = tmp_path / "guidance.json"
+    invalid.write_text("{", encoding="utf-8")
+    mode = ["--serve"] if live else ["--out", str(output)]
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "smonitor",
+            "history",
+            str(reports),
+            "--reference",
+            "reference",
+            "--guidance",
+            str(invalid),
+            *mode,
+        ],
+    )
+
+    assert cli.main() == 2
+    result = capsys.readouterr()
+    assert "SMONITOR-BUNDLE-GUIDANCE-INVALID" in result.err
+    assert result.out == "" and not output.exists()
+
+
 def test_history_filter_uses_retained_counts_and_distinguishes_missing_counts(
     tmp_path, monkeypatch
 ):
@@ -499,16 +807,25 @@ def test_history_removes_generated_pages_after_write_failure(tmp_path, monkeypat
     assert (reports / "reference" / "bundle.json").is_file()
 
 
-def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch):
+def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch, guidance_file):
     from http.client import HTTPConnection
     from queue import Queue
     from threading import Thread
 
     from smonitor import _html_server
 
+    guide, rule = guidance_file
     reports = tmp_path / "reports"
     reference = "a & å"
     capture = _snapshot(monkeypatch, reports / reference, ["PRIVATE-W001"], [("demo.private", 5.0)])
+    smonitor.get_manager().emit(
+        "ERROR",
+        "Invalid cutoff",
+        code=rule["code"],
+        source=rule["source"],
+        extra={"argument": rule["argument"]},
+    )
+    write_bundle(capture, force=True)
     ready = Queue()
     reads = []
     read_run = _html_server._read_index_run
@@ -536,6 +853,8 @@ def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch)
             reference,
             "--serve",
             "--include-event-files",
+            "--guidance",
+            str(guide),
         ],
     )
     runner = Thread(target=cli.main, daemon=True)
@@ -560,8 +879,10 @@ def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch)
         assert status == 200 and ref_page in initial and "refreshRuns" in initial
         assert "data-code-counts=" in initial and "PRIVATE-W001" in initial
         assert "data-timings=" in initial and "demo.private" in initial
+        assert "Diagnostic guidance" not in initial
         assert revision is not None
         assert reads == [reference]
+        guide.unlink()
         reads_before_poll = len(reads)
         assert read(base + "index.html", {"If-None-Match": revision}) == (304, "", revision)
         assert len(reads) == reads_before_poll
@@ -576,7 +897,9 @@ def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch)
         assert read("/index.html")[0] == 404
         assert read(base, {"Host": "unrelated.example"})[0] == 404
         assert read(base + "bundle.json")[0] == 404
-        assert "PRIVATE-W001" in read(base + ref_page)[1]
+        initial_details = read(base + ref_page)[1]
+        assert "PRIVATE-W001" in initial_details
+        assert escape(rule["action"]) in initial_details
 
         valid = (
             _snapshot(
@@ -604,12 +927,14 @@ def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch)
             status, content, _ = read(base + page)
             assert status == 200
             assert "PRIVATE-W001" not in content and "demo.private" not in content
+            assert "Diagnostic guidance" not in content
 
         valid.unlink()
         status, restored, _ = read(base + "index.html", {"If-None-Match": masked_revision})
         assert status == 200 and "PRIVATE-W001" in restored and "demo.private" in restored
         assert "compare-new.html" not in restored
         assert reads == [reference, reference, "new", "new"]
+        assert escape(rule["action"]) in read(base + ref_page)[1]
     finally:
         server.shutdown()
         runner.join(timeout=5)

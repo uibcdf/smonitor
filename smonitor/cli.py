@@ -89,6 +89,13 @@ def _parse_args() -> argparse.Namespace:
     )
     render_parser.add_argument("--previous", help="Previous rich bundle for a run comparison")
     render_parser.add_argument("--previous-events", help="Separate events.jsonl for --previous")
+    render_parser.add_argument("--guidance", help="Path to a local JSON diagnostic guidance file")
+    guidance_parser = subparsers.add_parser(
+        "guidance", help="List matching diagnostic guidance as JSON"
+    )
+    guidance_parser.add_argument("bundle", help="Path to the local rich bundle JSON file")
+    guidance_parser.add_argument("--rules", required=True, help="Path to the local guidance JSON")
+    guidance_parser.add_argument("--events", help="Path to the separate events.jsonl for the bundle")
     history_parser = subparsers.add_parser(
         "history", help="View a local history of saved snapshots"
     )
@@ -109,6 +116,7 @@ def _parse_args() -> argparse.Namespace:
         action="store_true",
         help="Use separate events.jsonl files from the run folders",
     )
+    history_parser.add_argument("--guidance", help="Path to a local JSON diagnostic guidance file")
     writer_options = history_parser.add_mutually_exclusive_group()
     writer_options.add_argument(
         "--receive-token-file",
@@ -229,7 +237,9 @@ def main() -> int:
             if args.previous is None:
                 from smonitor._html_report import render_bundle
 
-                path = render_bundle(args.bundle, args.out, events_path=args.events)
+                path = render_bundle(
+                    args.bundle, args.out, events_path=args.events, guidance_path=args.guidance
+                )
             else:
                 from smonitor._html_history import render_comparison
 
@@ -239,6 +249,7 @@ def main() -> int:
                     args.out,
                     events_path=args.events,
                     previous_events_path=args.previous_events,
+                    guidance_path=args.guidance,
                 )
         except BundleRenderError as error:
             print(f"[{error.code}] {error}", file=sys.stderr)
@@ -258,6 +269,7 @@ def main() -> int:
                     args.reference,
                     args.serve,
                     include_event_files=args.include_event_files,
+                    guidance_path=args.guidance,
                     writer_token_file=args.receive_token_file,
                     writers_file=args.writers_file,
                     visible_days=args.visible_days,
@@ -271,11 +283,24 @@ def main() -> int:
                 args.reference,
                 args.out,
                 include_event_files=args.include_event_files,
+                guidance_path=args.guidance,
             )
         except BundleRenderError as error:
             print(f"[{error.code}] {error}", file=sys.stderr)
             return 2
         print(path)
+        return 0
+
+    if args.command == "guidance":
+        from smonitor._diagnostics import BundleRenderError
+        from smonitor._guidance import evaluate_bundle_guidance
+
+        try:
+            result = evaluate_bundle_guidance(args.bundle, args.rules, events_path=args.events)
+        except BundleRenderError as error:
+            print(f"[{error.code}] {error}", file=sys.stderr)
+            return 2
+        print(json.dumps(result))
         return 0
 
     if args.command == "compare":

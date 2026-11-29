@@ -72,6 +72,37 @@ suppresses the incident comparison, and source redaction hides named profiling
 entries. The generated viewer opens directly from disk with its data and
 filters available offline.
 
+### Add diagnostic guidance to a report
+
+Pass a local JSON rule file with `--guidance` when rendering a rich bundle or
+comparing two runs. For example, save this list as `contacts-guidance.json`.
+
+```json
+[
+  {
+    "code": "MSM-ERR-ARG-001",
+    "source": "molsysmt.structure.get_contacts.get_contacts",
+    "argument": "threshold",
+    "action": "Pass a finite, nonnegative scalar distance for threshold. Use the cutoff specified in your analysis protocol.",
+    "documentation": "https://www.uibcdf.org/molsysmt/content/user/tools/structure/get_contacts.html"
+  }
+]
+```
+
+```bash
+smonitor render corrected.json --previous failed.json \
+  --guidance contacts-guidance.json --out sentinel.html
+```
+
+Use the exact `code`, `source`, and `extra.argument` recorded in the bundle.
+Each unique combination can have one action and an optional HTTPS
+documentation link. A run shows the action once when a row or a retained
+incident sample contains all three fields after redaction. Comparisons
+use the combined redactions and show the guidance under the matching run.
+Shared snapshots carry aggregate counts and omit the fields needed to match
+these rules. The action is readable offline and the documentation link
+opens when selected.
+
 ### Index saved runs in Sentinel
 
 Store each run in its own folder with a `bundle.json` file. For example, a
@@ -106,6 +137,12 @@ no embedded rows. Use it with event files from the same export as each
 to its reports and comparisons. A new output directory keeps earlier generated
 histories available and leaves the source bundles in place.
 
+Pass `--guidance contacts-guidance.json` to use the same
+[local rules](#add-diagnostic-guidance-to-a-report) on the run details and
+comparison pages. The index keeps its existing run counts and links. Guidance
+from a separate event file requires `--include-event-files` when the rich
+bundle itself has no matching incident sample.
+
 ### Watch saved runs locally
 
 ```bash
@@ -117,6 +154,11 @@ seconds while visible and retains the code filter and selected profiling entry
 when available. Run and comparison links keep pointing at the same folders as
 new runs appear. Add a completed run by moving its export folder into `reports`
 after writing the bundle and its optional event file.
+
+Add `--guidance contacts-guidance.json` to enable guidance in the live run
+details and comparisons. Sentinel reads the file at startup. Restart the
+server to use an updated rule file. Index refreshes still use bundle and
+event-file metadata.
 
 While the bundles stay the same, an index refresh only checks file metadata.
 When a bundle changes, the live index reloads that file and reuses validated

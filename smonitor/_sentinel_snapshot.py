@@ -7,12 +7,11 @@ import re
 from datetime import timedelta, timezone
 from itertools import islice
 
+from ._bundle_input import _mapping, _Redactions
 from ._diagnostics import BundleRenderError
 from ._html_history import _hide_profiling_names, _p95
 from ._html_report import (
     _count,
-    _mapping,
-    _Redactions,
     _retained_codes,
     _timestamp_order,
     _write_document,

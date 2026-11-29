@@ -8,7 +8,9 @@ from dataclasses import dataclass
 from html import escape
 from pathlib import Path
 
+from ._bundle_input import _bundle_summary, _load_inputs, _mapping, _Redactions
 from ._diagnostics import BundleRenderError
+from ._guidance import _load_guidance
 from ._html_history import (
     _PROFILING_NAMES_HIDDEN,
     _comparison_page,
@@ -19,10 +21,7 @@ from ._html_history import (
 from ._html_report import (
     _count,
     _html,
-    _load_inputs,
-    _mapping,
     _page,
-    _Redactions,
     _retained_codes,
     _run_sections,
     _run_view,
@@ -308,15 +307,19 @@ def _read_run(name, path, include_event_files, *, require_receipt=False):
         raise BundleRenderError(code, run=repr(name)) from error
 
 
-def _read_history(inputs, include_event_files, *, require_receipt=False):
+def _read_history(
+    inputs, include_event_files, *, require_receipt=False, guidance=None, selected_runs=None
+):
     captures = {}
     redactions = _Redactions((), False, False)
     for name, path in sorted(inputs.items()):
         bundle, events = _read_run(name, path, include_event_files, require_receipt=require_receipt)
-        captures[name] = (bundle, events)
         redactions = redactions.combine(_Redactions.from_bundle(bundle))
+        if selected_runs is None or name in selected_runs:
+            captures[name] = (bundle, events)
     views = {
-        name: _run_view(bundle, events, redactions) for name, (bundle, events) in captures.items()
+        name: _run_view(bundle, events, redactions, guidance=guidance)
+        for name, (bundle, events) in captures.items()
     }
     return views, redactions
 
@@ -380,7 +383,7 @@ def _summarize_run(report, exported_at, code_counts, shared, provenance):
 def _read_index_run(name, path, include_event_files, *, require_receipt=False):
     bundle, _ = _read_run(name, path, include_event_files, require_receipt=require_receipt)
     report = bundle["report"]
-    summary = {**report, **_mapping(bundle.get("triage"))}
+    summary = _bundle_summary(bundle)
     shared = bundle.get("schema") == _SENTINEL_SNAPSHOT_SCHEMA
     run = _summarize_run(
         report,
@@ -499,9 +502,14 @@ def _compare_page(name, reference, views, redactions, details_file):
     )
 
 
-def render_history(directory, reference, output_dir, *, include_event_files=False) -> Path:
+def render_history(
+    directory, reference, output_dir, *, include_event_files=False, guidance_path=None
+) -> Path:
     """Create an offline HTML index with one reference for all run comparisons."""
-    views, redactions = _read_history(_history_inputs(directory, reference), include_event_files)
+    guidance = _load_guidance(guidance_path)
+    views, redactions = _read_history(
+        _history_inputs(directory, reference), include_event_files, guidance=guidance
+    )
     destination = Path(output_dir)
     try:
         destination.mkdir(parents=True)

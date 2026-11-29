@@ -15,6 +15,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `smonitor render`.
 - Compare two rich bundles with `smonitor render --previous` in the offline
   Sentinel viewer, with incident filters and P95 timings for each run.
+- Show optional local diagnostic guidance with `smonitor render --guidance`
+  when a run has a matching code, source, and argument after redaction.
+- Use the same diagnostic guidance file in offline and live Sentinel histories.
+- Return matching local guidance and evidence coverage as JSON with
+  `smonitor guidance`.
 - Index saved runs with `smonitor history` and compare each run with a
   selected reference from the local Sentinel history.
 - Watch a saved-run directory from Sentinel with `smonitor history --serve`.

@@ -4,14 +4,13 @@ from __future__ import annotations
 
 from sys import float_info
 
+from ._bundle_input import _load_inputs, _mapping, _Redactions
+from ._guidance import _load_guidance
 from ._html_report import (
     _cards,
     _count,
     _html,
-    _load_inputs,
-    _mapping,
     _page,
-    _Redactions,
     _run_sections,
     _run_view,
     _table,
@@ -244,7 +243,13 @@ def _profiling(current, previous, redactions):
 
 
 def render_comparison(
-    bundle_path, previous_path, output_path, *, events_path=None, previous_events_path=None
+    bundle_path,
+    previous_path,
+    output_path,
+    *,
+    events_path=None,
+    previous_events_path=None,
+    guidance_path=None,
 ):
     """Write a standalone comparison of two rich support bundles."""
     current_bundle, current_events = _load_inputs(bundle_path, events_path)
@@ -252,14 +257,20 @@ def render_comparison(
     redactions = _Redactions.from_bundle(current_bundle).combine(
         _Redactions.from_bundle(previous_bundle)
     )
-    current = _run_view(current_bundle, current_events, redactions)
-    previous = _run_view(previous_bundle, previous_events, redactions)
+    guidance = _load_guidance(guidance_path)
+    current = _run_view(current_bundle, current_events, redactions, guidance=guidance)
+    previous = _run_view(previous_bundle, previous_events, redactions, guidance=guidance)
     return _write_document(output_path, _comparison_page(current, previous, redactions))
 
 
 def _comparison_page(
     current, previous, redactions, *, subtitle="Local SMonitor run comparison", navigation=""
 ):
+    guidance_links = "".join(
+        f'<a href="#{label.lower()}-guidance">{label} run guidance</a>'
+        for label, run in (("Current", current), ("Previous", previous))
+        if run.guidance
+    )
     content = f"""
 {navigation}
 <dl class="run-pair">
@@ -268,6 +279,7 @@ def _comparison_page(
 </dl>
 <nav aria-label="Report sections">
   <a href="#incident-comparison">Incidents</a>
+  {guidance_links}
   <a href="#profiling-title">Profiling</a>
   <a href="#current-run">Current run</a>
   <a href="#previous-run">Previous run</a>

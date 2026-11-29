@@ -16,7 +16,9 @@ from time import time_ns
 from typing import NamedTuple
 from urllib.parse import quote
 
+from ._bundle_input import _Redactions
 from ._diagnostics import BundleRenderError
+from ._guidance import _load_guidance
 from ._html_index import (
     _compare_page,
     _details_page,
@@ -26,7 +28,6 @@ from ._html_index import (
     _read_index_run,
     _run_links,
 )
-from ._html_report import _Redactions
 from ._sentinel_receive import (
     _DAY_NS,
     _MAX_SNAPSHOT_BYTES,
@@ -167,11 +168,13 @@ def serve_history(
     port,
     *,
     include_event_files=False,
+    guidance_path=None,
     writer_token_file=None,
     writers_file=None,
     visible_days=None,
 ):
     """Watch saved snapshots from a private URL on IPv4 loopback."""
+    guidance = _load_guidance(guidance_path)
     authorization = (
         b"Bearer " + _read_writer_token(writer_token_file)
         if writer_token_file is not None
@@ -365,10 +368,15 @@ def serve_history(
                 inputs, current_reference
             ).items():
                 if path in {details_file, comparison_file}:
+                    details = path == details_file
                     views, redactions = _read_history(
-                        inputs, include_event_files, require_receipt=receiving
+                        inputs,
+                        include_event_files,
+                        require_receipt=receiving,
+                        guidance=guidance,
+                        selected_runs={name} if details else {name, current_reference},
                     )
-                    if path == details_file:
+                    if details:
                         return _details_page(name, views[name], comparison_file)
                     return _compare_page(name, current_reference, views, redactions, details_file)
             return None

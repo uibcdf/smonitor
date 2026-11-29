@@ -63,6 +63,14 @@ CODES = {
         "message": "The HTML renderer could not read the bundle or its event rows.",
         "user_hint": "Use a rich bundle JSON file and supply --events only for its separate JSONL file.",
     },
+    "SMONITOR-BUNDLE-GUIDANCE-INVALID": {
+        "message": "The diagnostic guidance file could not be read.",
+        "user_hint": "Use a JSON list with distinct code, source, and argument combinations, an action, and an optional HTTPS documentation link.",
+    },
+    "SMONITOR-BUNDLE-GUIDANCE-INPUT": {
+        "message": "The bundle is unavailable or has an unsupported format for diagnostic guidance.",
+        "user_hint": "Use a rich bundle JSON file and supply --events only for its separate JSONL file.",
+    },
     "SMONITOR-BUNDLE-RENDER-EXISTS": {
         "message": "The report destination already exists.",
         "user_hint": "Choose a new path for --out.",
