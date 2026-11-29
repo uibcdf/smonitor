@@ -14,6 +14,7 @@ dependencies:
   - pytest
   - pytest-cov
   - pytest-receptor=1.2.0
+  - rich >=15
   - versioningit
 
   # --- Documentation with Sphinx and MyST ---
