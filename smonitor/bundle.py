@@ -609,20 +609,24 @@ def write_bundle(
     )
     if path.suffix in {".json", ".jsonl"}:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(bundle, ensure_ascii=False, indent=2), encoding="utf-8")
+        path.write_text(
+            json.dumps(bundle, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
+        )
         return path
 
     path.mkdir(parents=True, exist_ok=True)
     events = bundle["events"]
     bundle["events"] = []
     bundle_path = path / "bundle.json"
-    bundle_path.write_text(json.dumps(bundle, ensure_ascii=False, indent=2), encoding="utf-8")
+    bundle_path.write_text(
+        json.dumps(bundle, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
+    )
     if include_events:
         events_path = path / "events.jsonl"
         mode = "a" if append_events else "w"
         with events_path.open(mode, encoding="utf-8") as fh:
             for event in events:
-                fh.write(json.dumps(event, ensure_ascii=False) + "\n")
+                fh.write(json.dumps(event, ensure_ascii=False, default=str) + "\n")
     return path
 
 

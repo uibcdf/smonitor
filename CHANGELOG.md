@@ -52,6 +52,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Export diagnostic values such as Pint quantities as text when they have no
+  native JSON representation. Apply the same fallback to the bundle summary
+  and separate event rows after redaction.
 - CLI validation, checks, reports, and exports use the same selected project
   configuration throughout each invocation.
 - Bundle redaction and omission options cover incident summaries as well as

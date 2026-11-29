@@ -107,6 +107,44 @@ def test_bundle_serializes_immutable_config_containers_as_json_arrays(tmp_path: 
     assert data["config"]["profiling_hooks"] == []
 
 
+@pytest.mark.parametrize("destination", ["support.json", "support"])
+def test_bundle_serializes_non_json_diagnostic_values_after_redaction(tmp_path, destination):
+    class DiagnosticQuantity:
+        def __init__(self, text):
+            self.text = text
+
+        def __str__(self):
+            return self.text
+
+    manager = smonitor.configure(profile="agent", handlers=[], event_buffer_size=4, enabled=True)
+    manager.emit(
+        "ERROR",
+        "A controlled incident",
+        code="DEMO-E001",
+        extra={
+            "value": DiagnosticQuantity("8 picosecond"),
+            "private": DiagnosticQuantity("secret"),
+        },
+    )
+
+    path = export_bundle(tmp_path / destination, redact_fields=["extra.private"])
+    if path.is_dir():
+        bundle = json.loads((path / "bundle.json").read_text(encoding="utf-8"))
+        events = [
+            json.loads(line)
+            for line in (path / "events.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+    else:
+        bundle = json.loads(path.read_text(encoding="utf-8"))
+        events = bundle["events"]
+
+    assert len(events) == 1
+    for event in (*events, *bundle["report"]["blocking_incidents"]):
+        assert event["extra"]["value"] == "8 picosecond"
+        assert event["extra"]["private"] == "***"
+    assert isinstance(manager.recent_events()[0]["extra"]["value"], DiagnosticQuantity)
+
+
 def test_bundle_redaction(tmp_path: Path):
     cfg = tmp_path / "_smonitor.py"
     cfg.write_text("SMONITOR = {}\n")
