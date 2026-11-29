@@ -8,6 +8,7 @@ from html import escape
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from secrets import token_urlsafe
+from threading import Lock
 from urllib.parse import quote
 
 from ._diagnostics import BundleRenderError
@@ -17,8 +18,10 @@ from ._html_index import (
     _history_inputs,
     _index_page,
     _read_history,
+    _read_index_run,
     _run_links,
 )
+from ._html_report import _Redactions
 
 _REFRESH_SCRIPT = """
 const refreshStatus = document.getElementById('refresh-status');
@@ -75,8 +78,8 @@ def _file_stamp(path):
     )
 
 
-def _history_revision(inputs, include_event_files):
-    stamps = []
+def _history_stamps(inputs, include_event_files):
+    stamps = {}
     for name, bundle in sorted(inputs.items()):
         try:
             stamp = _file_stamp(bundle)
@@ -90,13 +93,28 @@ def _history_revision(inputs, include_event_files):
             raise BundleRenderError(
                 "SMONITOR-BUNDLE-HISTORY-RUN-INVALID", run=repr(name)
             ) from error
-        stamps.append((name, stamp, events))
-    return f'"{sha256(json.dumps(stamps).encode("ascii")).hexdigest()}"'
+        stamps[name] = (stamp, events)
+    return stamps
+
+
+def _index_cache(inputs, stamps, previous, include_event_files):
+    """Keep validated summaries for the runs in the current history."""
+    cache = {}
+    for name, stamp in stamps.items():
+        entry = previous.get(name)
+        if entry is None or entry[0] != stamp:
+            run, redactions = _read_index_run(name, inputs[name], include_event_files)
+            entry = (stamp, run, redactions)
+        cache[name] = entry
+    return cache
 
 
 def serve_history(directory, reference, port, *, include_event_files=False):
     """Watch saved snapshots from a private URL on IPv4 loopback."""
-    _read_history(_history_inputs(directory, reference), include_event_files)
+    inputs = _history_inputs(directory, reference)
+    stamps = _history_stamps(inputs, include_event_files)
+    cached = _index_cache(inputs, stamps, {}, include_event_files)
+    index_lock = Lock()
     prefix = f"/{token_urlsafe(24)}/"
     unavailable = escape(
         _diagnostic(BundleRenderError("SMONITOR-BUNDLE-HISTORY-SERVE")), quote=True
@@ -146,13 +164,27 @@ def serve_history(directory, reference, port, *, include_event_files=False):
             else:
                 self._reply(HTTPStatus.OK, view, "text/html")
 
+        def _index_data(self):
+            nonlocal cached
+            with index_lock:
+                inputs = _history_inputs(directory, reference)
+                stamps = _history_stamps(inputs, include_event_files)
+                revision = f'"{sha256(json.dumps(stamps).encode("ascii")).hexdigest()}"'
+                if self.headers.get("If-None-Match") == revision:
+                    return revision, None
+                cached = _index_cache(inputs, stamps, cached, include_event_files)
+                return revision, cached
+
         def _index(self):
-            inputs = _history_inputs(directory, reference)
-            revision = _history_revision(inputs, include_event_files)
-            if self.headers.get("If-None-Match") == revision:
+            revision, entries = self._index_data()
+            if entries is None:
                 self._reply(HTTPStatus.NOT_MODIFIED, revision=revision)
                 return
-            views, redactions = _read_history(inputs, include_event_files)
+            views = {}
+            redactions = _Redactions((), False, False)
+            for name, (_, run, policy) in entries.items():
+                views[name] = run
+                redactions = redactions.combine(policy)
             links = self._links(views)
             page = _index_page(
                 views,

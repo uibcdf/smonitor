@@ -119,9 +119,11 @@ new runs appear. Add a completed run by moving its export folder into `reports`
 after writing the bundle and its optional event file.
 
 While the bundles stay the same, an index refresh only checks file metadata.
-To update a run in place from an instrumented workflow, export a single-file
-bundle to a temporary path on the same filesystem and atomically replace that
-run's `bundle.json`. Export at useful workflow checkpoints and on completion.
+When a bundle changes, the live index reloads that file and reuses validated
+summaries for the other runs. To update a run in place from an instrumented
+workflow, export a single-file bundle to a temporary path on the same filesystem
+and atomically replace that run's `bundle.json`. Export at useful workflow
+checkpoints and on completion.
 For progress snapshots, `export_bundle(..., include_events=False)` keeps the
 diagnostic and profiling summaries. The final export can include a bounded
 set of event rows through `max_events`.

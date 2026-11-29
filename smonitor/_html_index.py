@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from contextlib import ExitStack
+from dataclasses import dataclass
 from html import escape
 from pathlib import Path
 
@@ -22,8 +23,10 @@ from ._html_report import (
     _mapping,
     _page,
     _Redactions,
+    _retained_codes,
     _run_sections,
     _run_view,
+    _text,
     _timestamp_order,
     _write_document,
 )
@@ -234,16 +237,18 @@ def _history_inputs(directory, reference):
     return inputs
 
 
+def _read_run(name, path, include_event_files):
+    try:
+        return _load_inputs(path, None, include_event_file=include_event_files)
+    except BundleRenderError as error:
+        raise BundleRenderError("SMONITOR-BUNDLE-HISTORY-RUN-INVALID", run=repr(name)) from error
+
+
 def _read_history(inputs, include_event_files):
     captures = {}
     redactions = _Redactions((), False, False)
     for name, path in sorted(inputs.items()):
-        try:
-            bundle, events = _load_inputs(path, None, include_event_file=include_event_files)
-        except BundleRenderError as error:
-            raise BundleRenderError(
-                "SMONITOR-BUNDLE-HISTORY-RUN-INVALID", run=repr(name)
-            ) from error
+        bundle, events = _read_run(name, path, include_event_files)
         captures[name] = (bundle, events)
         redactions = redactions.combine(_Redactions.from_bundle(bundle))
     views = {
@@ -271,19 +276,39 @@ def _timing_data(timings):
     return entries
 
 
-def _run_card(name, run, details_file, comparison_file, profiling_hidden):
-    timings = _mapping(run.report.get("timings"))
+@dataclass(frozen=True)
+class _IndexRun:
+    exported_at: str | None
+    facts: tuple[tuple[str, int | str | None], ...]
+    code_counts: dict[str, int] | None
+    timings: dict
+
+
+def _summarize_run(report, exported_at, code_counts):
+    timings = _mapping(report.get("timings"))
     profiling = (
         "Available" if any(_p95(timing) is not None for timing in timings.values()) else None
     )
     facts = (
-        ("Warnings", _count(run.report.get("warnings_total"))),
-        ("Errors", _count(run.report.get("errors_total"))),
-        ("Retained events", _count(run.report.get("events_buffered"))),
+        ("Warnings", _count(report.get("warnings_total"))),
+        ("Errors", _count(report.get("errors_total"))),
+        ("Retained events", _count(report.get("events_buffered"))),
         ("Profiling", profiling),
     )
+    return _IndexRun(exported_at, facts, code_counts, _timing_data(timings))
+
+
+def _read_index_run(name, path, include_event_files):
+    bundle, _ = _read_run(name, path, include_event_files)
+    report = bundle["report"]
+    summary = {**report, **_mapping(bundle.get("triage"))}
+    run = _summarize_run(report, _text(bundle.get("generated_at")), _retained_codes(summary, ()))
+    return run, _Redactions.from_bundle(bundle)
+
+
+def _run_card(name, run, details_file, comparison_file, *, profiling_hidden, codes_hidden):
     metrics = "".join(
-        f"<div><dt>{label}</dt><dd>{_html(value)}</dd></div>" for label, value in facts
+        f"<div><dt>{label}</dt><dd>{_html(value)}</dd></div>" for label, value in run.facts
     )
     if comparison_file:
         action = f'<a href="{comparison_file}">Compare with reference</a>'
@@ -292,13 +317,12 @@ def _run_card(name, run, details_file, comparison_file, profiling_hidden):
         action = '<span class="reference-label">Reference run</span>'
         style = "saved-run reference-run"
     codes = ""
-    if run.code_counts is not None:
+    if not codes_hidden and run.code_counts is not None:
         counts = escape(json.dumps(run.code_counts, sort_keys=True), quote=True)
         codes = f' data-code-counts="{counts}"'
-    timing_data = {} if profiling_hidden else _timing_data(timings)
     timing_attr = (
-        f' data-timings="{escape(json.dumps(timing_data, sort_keys=True), quote=True)}"'
-        if timing_data
+        f' data-timings="{escape(json.dumps(run.timings, sort_keys=True), quote=True)}"'
+        if not profiling_hidden and run.timings
         else ""
     )
 
@@ -321,7 +345,13 @@ def _run_links(identifiers, reference):
 def _index_page(views, reference, links, redactions, *, refresh_script="", status="", revision=""):
     profiling_hidden = _hide_profiling_names(redactions)
     cards = [
-        _run_card(name, run, *links[name], profiling_hidden)
+        _run_card(
+            name,
+            run,
+            *links[name],
+            profiling_hidden=profiling_hidden,
+            codes_hidden="code" in redactions.fields,
+        )
         for name, run in sorted(views.items(), key=_export_order, reverse=True)
     ]
     attributes = f' data-profiling-hidden="{_PROFILING_NAMES_HIDDEN}"' if profiling_hidden else ""
@@ -388,7 +418,16 @@ def render_history(directory, reference, output_dir, *, include_event_files=Fals
                 )
                 cleanup.callback(saved.unlink, missing_ok=True)
             path = _write_document(
-                destination / "index.html", _index_page(views, reference, links, redactions)
+                destination / "index.html",
+                _index_page(
+                    {
+                        name: _summarize_run(run.report, run.exported_at, run.code_counts)
+                        for name, run in views.items()
+                    },
+                    reference,
+                    links,
+                    redactions,
+                ),
             )
             cleanup.pop_all()
     except OSError as error:

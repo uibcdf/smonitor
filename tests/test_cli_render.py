@@ -510,11 +510,11 @@ def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch)
     capture = _snapshot(monkeypatch, reports / reference, ["PRIVATE-W001"], [("demo.private", 5.0)])
     ready = Queue()
     reads = []
-    read_history = _html_server._read_history
+    read_run = _html_server._read_index_run
 
-    def track_reads(inputs, include_event_files):
-        reads.append(inputs)
-        return read_history(inputs, include_event_files)
+    def track_reads(name, path, include_event_files):
+        reads.append(name)
+        return read_run(name, path, include_event_files)
 
     class TestServer(_html_server.ThreadingHTTPServer):
         def serve_forever(self):
@@ -523,7 +523,7 @@ def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch)
 
     monkeypatch.setattr(_html_server, "ThreadingHTTPServer", TestServer)
     monkeypatch.setattr(_html_server, "token_urlsafe", lambda size: "test-session")
-    monkeypatch.setattr(_html_server, "_read_history", track_reads)
+    monkeypatch.setattr(_html_server, "_read_index_run", track_reads)
     monkeypatch.setattr(
         sys,
         "argv",
@@ -560,6 +560,7 @@ def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch)
         assert "data-code-counts=" in initial and "PRIVATE-W001" in initial
         assert "data-timings=" in initial and "demo.private" in initial
         assert revision is not None
+        assert reads == [reference]
         reads_before_poll = len(reads)
         assert read(base + "index.html", {"If-None-Match": revision}) == (304, "", revision)
         assert len(reads) == reads_before_poll
@@ -593,14 +594,21 @@ def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch)
         assert "private payload" not in error
 
         valid.write_bytes(payload)
-        status, updated, _ = read(base + "index.html", {"If-None-Match": refreshed})
+        status, updated, masked_revision = read(base + "index.html", {"If-None-Match": refreshed})
         assert status == 200 and "compare-new.html" in updated and ref_page in updated
         assert "data-code-counts=" not in updated and "PRIVATE-W001" not in updated
         assert "data-timings=" not in updated and "demo.private" not in updated
+        assert reads == [reference, reference, "new", "new"]
         for page in (ref_page, "compare-new.html"):
             status, content, _ = read(base + page)
             assert status == 200
             assert "PRIVATE-W001" not in content and "demo.private" not in content
+
+        valid.unlink()
+        status, restored, _ = read(base + "index.html", {"If-None-Match": masked_revision})
+        assert status == 200 and "PRIVATE-W001" in restored and "demo.private" in restored
+        assert "compare-new.html" not in restored
+        assert reads == [reference, reference, "new", "new"]
     finally:
         server.shutdown()
         runner.join(timeout=5)

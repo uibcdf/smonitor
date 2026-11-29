@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   runs in the Sentinel index.
 - Skip decoding bundles and transmitting the index when a local Sentinel poll
   finds unchanged files.
+- Reuse validated summaries of unchanged runs when refreshing the Sentinel index.
 - Select identity bundle events by correlation ID for comparing attempts in a
   shared event buffer. Comparison output identifies correlation-scoped coverage.
 

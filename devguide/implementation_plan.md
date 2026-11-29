@@ -34,6 +34,21 @@ Linux/Python 3.14.10. A 30-request loopback probe of the three saved bundles
 reduced combined client/server CPU time from 469 to 43 ms for unchanged polls.
 The conditional responses had empty bodies.
 
+A pentalanine trajectory pilot loaded 512 structures, aligned the backbone,
+and computed backbone RMSD and C-alpha contacts. Three paired runs in
+`MolI_dev@3.14` enabled profiling in both modes. The captured runs wrote two
+summary checkpoints and a terminal bundle capped at 32 event rows. All six
+successful runs produced identical output bytes. The median paired wall-time
+increase was 21.9 ms, and peak process RSS was about 299 MiB in both modes.
+Individual exports took 2.8–4.4 ms. A separate invalid-cutoff run retained
+`MSM-ERR-ARG-001` in its terminal bundle.
+
+The viewer probe repeated the four pilot bundles to make histories of 4, 32,
+and 96 runs. At 96 runs, reusing compact run summaries reduced median CPU time
+for a single-file index update from 179 to 19 ms and the process peak RSS rise
+from 32.7 to 5.5 MiB. The figures include the loopback client and server. A poll
+with unchanged files took 3.6 ms median CPU and returned an empty body.
+
 1. **Extend the collective evidence.** Keep the fresh-import error-path test
    and exercise the same workflow with the Pytest Receptor bridge attached.
    Require the `ARG-ERR-VAL-001` identity for the invalid quantity and verify
