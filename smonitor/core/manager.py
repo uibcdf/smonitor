@@ -1147,18 +1147,27 @@ class Manager:
                     raise ValueError("; ".join(errors))
                 event["extra"].setdefault("schema_warning", "; ".join(errors))
 
-        once_code = None
         if event["level"] == "WARNING":
             self._counts["warnings_total"] += 1
-            if code_meta and code_meta.get("user_console_once") is True:
-                once_code = code
         if event["level"] == "ERROR":
             self._counts["errors_total"] += 1
 
         routed_event, target_handlers = self._policy.apply(event, self._handlers)
         if _EVENT_OBSERVERS or target_handlers:
-            if routed_event.get("level") != "WARNING":
-                once_code = None
+            once_code = None
+            routed_code = routed_event.get("code")
+            if (
+                target_handlers
+                and routed_event.get("level") == "WARNING"
+                and isinstance(routed_code, str)
+            ):
+                routed_meta = (
+                    code_meta
+                    if routed_code == code
+                    else self._codes.get(routed_code) or INTERNAL_CODES.get(routed_code)
+                )
+                if isinstance(routed_meta, dict) and routed_meta.get("user_console_once") is True:
+                    once_code = routed_code
             self._dispatch_event(
                 routed_event, target_handlers, capture_extra=policy.extra, once_code=once_code
             )
@@ -1204,10 +1213,12 @@ class Manager:
             active.add(identity)
             try:
                 handler.handle(event, profile=profile)
-            except Exception:
+            except BaseException as error:
                 if reserved_code is not None:
                     with self._user_warning_lock:
                         self._shown_user_warning_codes.discard(reserved_code)
+                if not isinstance(error, Exception):
+                    raise
                 # Handlers must not raise
                 name = getattr(handler, "name", handler.__class__.__name__)
                 if not capture_extra and type(name) is not str:

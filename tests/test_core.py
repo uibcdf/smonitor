@@ -93,6 +93,74 @@ def test_user_console_once_retries_failed_console_delivery():
     assert stream.getvalue().splitlines() == ["WARNING: Unavailable."]
 
 
+def test_user_console_once_retries_interrupted_console_delivery():
+    class InterruptedConsole(ConsoleHandler):
+        def handle(self, event, *, profile):
+            raise KeyboardInterrupt
+
+    code = "TEST-WARN-ONCE"
+    manager = smonitor.configure(
+        profile="user",
+        level="WARNING",
+        handlers=[InterruptedConsole()],
+        codes={code: {"user_message": "Unavailable.", "user_console_once": True}},
+    )
+    with pytest.raises(KeyboardInterrupt):
+        manager.emit("WARNING", "", code=code)
+
+    stream = StringIO()
+    smonitor.configure(handlers=[ConsoleHandler(stream)])
+    manager.emit("WARNING", "", code=code)
+    manager.emit("WARNING", "", code=code)
+    assert stream.getvalue().splitlines() == ["WARNING: Unavailable."]
+
+
+def test_user_console_once_uses_the_routed_warning_code():
+    stream = StringIO()
+    memory = MemoryHandler()
+    manager = smonitor.configure(
+        profile="user",
+        level="WARNING",
+        handlers=[ConsoleHandler(stream), memory],
+        codes={
+            "TEST-UNROUTED": {"user_message": "Original action.", "user_console_once": True},
+            "TEST-FIRST": {"user_message": "First action.", "user_console_once": True},
+            "TEST-SECOND": {"user_message": "Second action.", "user_console_once": True},
+            "TEST-PLAIN": {"user_message": "Ordinary warning."},
+        },
+        routes=[
+            {
+                "when": {"source": "first"},
+                "set": {"code": "TEST-FIRST", "message": "First action."},
+            },
+            {
+                "when": {"source": "second"},
+                "set": {"code": "TEST-SECOND", "message": "Second action."},
+            },
+            {
+                "when": {"source": "plain"},
+                "set": {"code": "TEST-PLAIN", "message": "Ordinary warning."},
+            },
+        ],
+    )
+
+    for _ in range(2):
+        for caller in ("first", "second", "plain"):
+            manager.emit("WARNING", "", code="TEST-UNROUTED", source=caller)
+
+    assert stream.getvalue().splitlines() == [
+        "WARNING: First action.",
+        "WARNING: Second action.",
+        "WARNING: Ordinary warning.",
+        "WARNING: Ordinary warning.",
+    ]
+    assert [event["code"] for event in memory.events] == [
+        "TEST-FIRST",
+        "TEST-SECOND",
+        "TEST-PLAIN",
+    ] * 2
+
+
 def test_event_fingerprint_is_stable_for_same_incident_shape():
     manager = smonitor.configure(profile="user", handlers=[], event_buffer_size=10)
     event_a = smonitor.emit(

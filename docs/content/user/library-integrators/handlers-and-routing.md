@@ -45,9 +45,11 @@ FILTERS = [
 ## One-time user notices
 
 For an opt-in warning code, set `user_console_once = True` in its `CODES` entry.
-SMonitor presents the warning once per code and manager on a console in the
-`user` profile. Replacing the console or switching profiles keeps that history.
-A warning routed away from the console has no effect on that history.
+SMonitor presents the warning once per routed code and manager on a console
+in the `user` profile. The level and catalog flag are checked after routing.
+A successful console delivery records the code. A failed or interrupted
+delivery allows a later warning to be presented. Replacing the console or
+switching profiles keeps the delivery history.
 
 Use this flag when the same user action applies across callers, such as
 installing a missing optional dependency. The original warning events remain

@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Opt in to one-time presentation for a routed warning code and manager in the
+  user console with the catalog's `user_console_once` field. Original events
+  remain available to structured diagnostics.
 - Select identity bundle events by correlation ID for comparing attempts in a
   shared event buffer. Comparison output identifies correlation-scoped coverage.
 

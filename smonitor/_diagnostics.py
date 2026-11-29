@@ -27,6 +27,9 @@ CODES = {
             "and 0 <= keep <= total. Optional @seconds must be finite and nonnegative."
         ),
     },
+    "SMONITOR-CONFIG-USER-CONSOLE-ONCE-INVALID": {
+        "message": "CODES[{code}].user_console_once must be a boolean",
+    },
     "SMONITOR-METADATA-ONLY": {
         "message": "Diagnostic details omitted by capture policy.",
     },
