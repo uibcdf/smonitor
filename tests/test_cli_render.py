@@ -513,9 +513,9 @@ def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch)
     reads = []
     read_run = _html_server._read_index_run
 
-    def track_reads(name, path, include_event_files):
+    def track_reads(name, path, include_event_files, **options):
         reads.append(name)
-        return read_run(name, path, include_event_files)
+        return read_run(name, path, include_event_files, **options)
 
     class TestServer(_html_server.ThreadingHTTPServer):
         def serve_forever(self):

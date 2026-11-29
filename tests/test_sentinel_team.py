@@ -1,0 +1,149 @@
+import json
+import os
+from contextlib import contextmanager
+from http.client import HTTPConnection
+from queue import Queue
+from threading import Thread
+from time import time_ns
+
+import pytest
+
+from smonitor import _html_server
+
+_READER = "/test-reader/"
+_WRITER = "Bearer fixture-writer-token-not-a-real-credential"
+_SNAPSHOT = json.dumps(
+    {
+        "schema": "smonitor.sentinel-snapshot@1",
+        "report": {"errors_total": 1, "events_by_code": {"DEMO-E001": 1}},
+        "redactions": {"drop_extra": True, "drop_context": True, "redact_fields": []},
+    }
+).encode()
+
+
+@pytest.fixture
+def team_history(tmp_path, monkeypatch):
+    inbox = tmp_path / "team"
+    key_file = tmp_path / "writer.key"
+    key_file.write_text(_WRITER.removeprefix("Bearer ") + "\n", encoding="ascii")
+    ready = Queue()
+
+    class TestServer(_html_server.ThreadingHTTPServer):
+        def serve_forever(self):
+            ready.put(self)
+            super().serve_forever()
+
+    monkeypatch.setattr(_html_server, "ThreadingHTTPServer", TestServer)
+    monkeypatch.setattr(_html_server, "token_urlsafe", lambda size: _READER.strip("/"))
+
+    @contextmanager
+    def serve(**options):
+        runner = Thread(
+            target=_html_server.serve_history,
+            args=(inbox, "run-reference", 0),
+            kwargs={"writer_token_file": key_file, **options},
+            daemon=True,
+        )
+        runner.start()
+        server = ready.get(timeout=5)
+
+        def request(method, path, *, body=None, headers=None):
+            connection = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            try:
+                connection.request(method, path, body=body, headers=headers or {})
+                response = connection.getresponse()
+                assert response.getheader("Cache-Control") == "no-store"
+                return response.status, response.read().decode(), dict(response.getheaders())
+            finally:
+                connection.close()
+
+        try:
+            yield request
+        finally:
+            server.shutdown()
+            runner.join(timeout=5)
+        assert not runner.is_alive()
+
+    return inbox, serve
+
+
+def _upload(request, run, revision=1, *, body=_SNAPSHOT, token=_WRITER, **headers):
+    return request(
+        "PUT",
+        f"/receive/{run}/{revision}",
+        body=body,
+        headers={"Content-Type": "application/json", "Authorization": token, **headers},
+    )
+
+
+def test_team_history_separates_reading_and_writing_and_checks_payloads(team_history):
+    inbox, serve = team_history
+    with serve() as request:
+        result, empty, _ = request("GET", _READER)
+        assert result == 200 and "No saved runs are visible." in empty
+        assert request("GET", "/index.html", headers={"Authorization": _WRITER})[0] == 404
+        assert _upload(request, "reference", token="Bearer test-reader")[0] == 401
+        assert _upload(request, "reference", Host="unrelated.example")[0] == 404
+        assert request("PUT", _READER, body=_SNAPSHOT, headers={"Authorization": _WRITER})[0] == 404
+        assert _upload(request, "reference", body=b"", **{"Content-Length": "100000"})[0] == 413
+        status, body, _ = _upload(request, "reference", body=b'{"argv":["private-marker"]}')
+        assert status == 400 and "SMONITOR-BUNDLE-RECEIVE-INPUT" in body
+        assert "private-marker" not in body and not list(inbox.iterdir())
+
+        assert _upload(request, "reference")[0] == 204
+        receipt = inbox / "run-reference" / "bundle.json"
+        stamp = receipt.stat().st_mtime_ns
+        assert _upload(request, "reference")[0] == 204 and receipt.stat().st_mtime_ns == stamp
+        updated = _SNAPSHOT.replace(b'"errors_total": 1', b'"errors_total": 2')
+        assert _upload(request, "reference", body=updated)[0] == 409
+        assert _upload(request, "reference", 2, body=updated)[0] == 204
+        assert _upload(request, "reference")[0] == 409
+        assert len(list(inbox.glob("*/bundle.json"))) == 1
+
+        status, report, _ = request("GET", _READER + "run-run-reference.html")
+        assert status == 200 and "<dt>Errors</dt><dd>2</dd>" in report
+        assert "DEMO-E001" in report and _WRITER not in report
+        raw = inbox / "run-local"
+        raw.mkdir()
+        (raw / "bundle.json").write_text('{"report":{},"events":[{"message":"private-marker"}]}')
+        status, body, _ = request("GET", _READER + "run-run-local.html")
+        assert (
+            status == 503
+            and "SMONITOR-BUNDLE-TEAM-RECEIPT" in body
+            and "private-marker" not in body
+        )
+
+
+def test_visibility_window_expires_reference_links_without_rewriting_receipts(
+    team_history, monkeypatch
+):
+    inbox, serve = team_history
+    now = [time_ns()]
+    monkeypatch.setattr(_html_server, "time_ns", lambda: now[0])
+    with serve(visible_days=1) as request:
+        assert _upload(request, "reference")[0] == 204
+        assert _upload(request, "current")[0] == 204
+        reference = inbox / "run-reference" / "bundle.json"
+        near_cutoff = now[0] - _html_server._DAY_NS + 1_000_000_000
+        os.utime(reference, ns=(near_cutoff, near_cutoff))
+        near_cutoff = reference.stat().st_mtime_ns
+        status, page, headers = request("GET", _READER)
+        assert status == 200 and "Reference run run-reference" in page
+        assert "compare-run-current.html" in page
+        etag = headers["ETag"]
+        assert request("GET", _READER, headers={"If-None-Match": etag})[0] == 304
+
+        now[0] += 2_000_000_000
+        status, page, headers = request("GET", _READER, headers={"If-None-Match": etag})
+        assert status == 200 and headers["ETag"] != etag
+        assert "Reference run unavailable" in page and "run-run-current.html" in page
+        assert "run-run-reference.html" not in page and "compare-run-current.html" not in page
+        assert request("GET", _READER + "run-run-reference.html")[0] == 404
+        assert request("GET", _READER + "compare-run-current.html")[0] == 404
+        assert (
+            _upload(request, "reference")[0] == 204 and reference.stat().st_mtime_ns == near_cutoff
+        )
+        assert request("GET", _READER + "run-run-reference.html")[0] == 404
+        assert _upload(request, "reference", 2)[0] == 204
+        assert request("GET", _READER + "run-run-reference.html")[0] == 200
+        assert request("GET", _READER + "compare-run-current.html")[0] == 200

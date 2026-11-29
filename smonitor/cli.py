@@ -95,6 +95,15 @@ def _parse_args() -> argparse.Namespace:
         action="store_true",
         help="Use separate events.jsonl files from the run folders",
     )
+    history_parser.add_argument(
+        "--receive-token-file",
+        help="Enable local snapshot PUT requests with a separate writer token",
+    )
+    history_parser.add_argument(
+        "--visible-days",
+        type=int,
+        help="Limit the live view to files updated within this many days",
+    )
     pytest_check = subparsers.add_parser(
         "pytest-check", help="Evaluate opt-in diagnostic policy on a receptor artifact"
     )
@@ -124,6 +133,13 @@ def _parse_args() -> argparse.Namespace:
         render_parser.error("--previous-events requires --previous")
     if args.command == "history" and args.serve is not None and not 0 <= args.serve <= 65535:
         history_parser.error("--serve requires a port between 0 and 65535")
+    if args.command == "history":
+        if args.serve is None and (
+            args.receive_token_file is not None or args.visible_days is not None
+        ):
+            history_parser.error("--receive-token-file and --visible-days require --serve")
+        if args.visible_days is not None and args.visible_days < 1:
+            history_parser.error("--visible-days requires a positive number of days")
     return args
 
 
@@ -195,6 +211,8 @@ def main() -> int:
                     args.reference,
                     args.serve,
                     include_event_files=args.include_event_files,
+                    writer_token_file=args.receive_token_file,
+                    visible_days=args.visible_days,
                 )
                 return 0
 

@@ -30,6 +30,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   counts, profiling entries, and optional coarse runtime metadata.
 - Receive validated Sentinel snapshots locally with idempotent run revisions.
 - Filter the Sentinel history by the recorded SMonitor version and environment.
+- Exercise separate reader and writer access on loopback with a configurable
+  visibility window for received Sentinel snapshots.
 - Select identity bundle events by correlation ID for comparing attempts in a
   shared event buffer. Comparison output identifies correlation-scoped coverage.
 

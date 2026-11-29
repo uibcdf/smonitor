@@ -44,6 +44,7 @@ _INDEX_STYLE = """
   .run-filter p, .code-matches { margin: .45rem 0 0; color: #405574; }
   .code-matches { margin-bottom: .7rem; }
   .saved-runs { display: grid; gap: .85rem; list-style: none; margin: 0; padding: 0; }
+  .saved-runs:not(:empty) + .history-empty { display: none; }
   .saved-run { background: white; border: 1px solid #c9d5e5; border-radius: .75rem;
                padding: clamp(.9rem, 3vw, 1.4rem); }
   .reference-run { border-inline-start: 4px solid #5179ac; }
@@ -130,7 +131,7 @@ function showProfiling(runs) {
     const [p95, samples] = run.timings.get(name) ?? [null, null];
     return {...run, p95, samples};
   });
-  const baseline = points.find(point => point.reference).p95;
+  const baseline = points.find(point => point.reference)?.p95 ?? null;
   const maximum = points.reduce((value, point) => Math.max(value, point.p95 ?? 0), 0);
   for (const point of points) {
     const row = profileRow.cloneNode(true);
@@ -277,7 +278,7 @@ updateRunFilters();
 """
 
 
-def _history_inputs(directory, reference):
+def _history_inputs(directory, reference, *, allow_incomplete=False):
     try:
         inputs = {}
         for folder in Path(directory).iterdir():
@@ -286,25 +287,32 @@ def _history_inputs(directory, reference):
                 inputs[folder.name] = bundle
     except OSError as error:
         raise BundleRenderError("SMONITOR-BUNDLE-HISTORY-INVALID") from error
-    if not inputs:
+    if not inputs and not allow_incomplete:
         raise BundleRenderError("SMONITOR-BUNDLE-HISTORY-INVALID")
-    if reference not in inputs:
+    if reference not in inputs and not allow_incomplete:
         raise BundleRenderError("SMONITOR-BUNDLE-HISTORY-REFERENCE")
     return inputs
 
 
-def _read_run(name, path, include_event_files):
+def _read_run(name, path, include_event_files, *, require_receipt=False):
     try:
-        return _load_inputs(path, None, include_event_file=include_event_files)
+        return _load_inputs(
+            path, None, include_event_file=include_event_files, require_receipt=require_receipt
+        )
     except BundleRenderError as error:
-        raise BundleRenderError("SMONITOR-BUNDLE-HISTORY-RUN-INVALID", run=repr(name)) from error
+        code = (
+            "SMONITOR-BUNDLE-TEAM-RECEIPT"
+            if require_receipt
+            else "SMONITOR-BUNDLE-HISTORY-RUN-INVALID"
+        )
+        raise BundleRenderError(code, run=repr(name)) from error
 
 
-def _read_history(inputs, include_event_files):
+def _read_history(inputs, include_event_files, *, require_receipt=False):
     captures = {}
     redactions = _Redactions((), False, False)
     for name, path in sorted(inputs.items()):
-        bundle, events = _read_run(name, path, include_event_files)
+        bundle, events = _read_run(name, path, include_event_files, require_receipt=require_receipt)
         captures[name] = (bundle, events)
         redactions = redactions.combine(_Redactions.from_bundle(bundle))
     views = {
@@ -369,8 +377,8 @@ def _summarize_run(report, exported_at, code_counts, shared, provenance):
     )
 
 
-def _read_index_run(name, path, include_event_files):
-    bundle, _ = _read_run(name, path, include_event_files)
+def _read_index_run(name, path, include_event_files, *, require_receipt=False):
+    bundle, _ = _read_run(name, path, include_event_files, require_receipt=require_receipt)
     report = bundle["report"]
     summary = {**report, **_mapping(bundle.get("triage"))}
     shared = bundle.get("schema") == _SENTINEL_SNAPSHOT_SCHEMA
@@ -384,16 +392,21 @@ def _read_index_run(name, path, include_event_files):
     return run, _Redactions.from_bundle(bundle)
 
 
-def _run_card(name, run, details_file, comparison_file, *, profiling_hidden, codes_hidden):
+def _run_card(
+    name, run, details_file, comparison_file, *, reference, profiling_hidden, codes_hidden
+):
     metrics = "".join(
         f"<div><dt>{label}</dt><dd>{_html(value)}</dd></div>" for label, value in run.facts
     )
-    if comparison_file:
+    if name == reference:
+        action = '<span class="reference-label">Reference run</span>'
+        style = "saved-run reference-run"
+    elif comparison_file:
         action = f'<a href="{comparison_file}">Compare with reference</a>'
         style = "saved-run"
     else:
-        action = '<span class="reference-label">Reference run</span>'
-        style = "saved-run reference-run"
+        action = ""
+        style = "saved-run"
     codes = ""
     if not codes_hidden and run.code_counts is not None:
         counts = escape(json.dumps(run.code_counts, sort_keys=True), quote=True)
@@ -428,7 +441,10 @@ def _run_card(name, run, details_file, comparison_file, *, profiling_hidden, cod
 
 def _run_links(identifiers, reference):
     return {
-        name: (f"run-{key}.html", f"compare-{key}.html" if name != reference else None)
+        name: (
+            f"run-{key}.html",
+            f"compare-{key}.html" if reference is not None and name != reference else None,
+        )
         for name, key in identifiers
     }
 
@@ -440,6 +456,7 @@ def _index_page(views, reference, links, redactions, *, refresh_script="", statu
             name,
             run,
             *links[name],
+            reference=reference,
             profiling_hidden=profiling_hidden,
             codes_hidden="code" in redactions.fields,
         )
@@ -451,11 +468,14 @@ def _index_page(views, reference, links, redactions, *, refresh_script="", statu
     content = (
         f'{_PROFILING_PANEL}<section><h2>Saved runs</h2>{status}{_RUN_FILTERS}<ul class="saved-runs"{attributes}>'
         + "".join(cards)
-        + "</ul></section>"
+        + '</ul><p class="empty history-empty">No saved runs are visible.</p></section>'
+    )
+    subtitle = (
+        f"Reference run {reference}" if reference is not None else "Reference run unavailable"
     )
     return _page(
         "Sentinel history",
-        f"Reference run {reference}",
+        subtitle,
         content,
         style=_INDEX_STYLE + _PROFILING_STYLE,
         script=refresh_script + _FILTER_SCRIPT + _PROFILING_SCRIPT,

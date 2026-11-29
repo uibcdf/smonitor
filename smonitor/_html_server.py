@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import json
+import re
 from hashlib import sha256
+from hmac import compare_digest
 from html import escape
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from secrets import token_urlsafe
 from threading import Lock
+from time import time_ns
+from typing import NamedTuple
 from urllib.parse import quote
 
 from ._diagnostics import BundleRenderError
@@ -22,6 +27,15 @@ from ._html_index import (
     _run_links,
 )
 from ._html_report import _Redactions
+from ._sentinel_receive import _MAX_SNAPSHOT_BYTES, _read_bytes, _receive_bytes, _valid_key
+
+_DAY_NS = 86_400 * 1_000_000_000
+_TOKEN_PATTERN = re.compile(rb"[A-Za-z0-9_-]{32,128}\Z")
+_RECEIVE_STATUS = {
+    "SMONITOR-BUNDLE-RECEIVE-BUSY": HTTPStatus.CONFLICT,
+    "SMONITOR-BUNDLE-RECEIVE-REVISION": HTTPStatus.CONFLICT,
+    "SMONITOR-BUNDLE-RECEIVE-STORAGE": HTTPStatus.SERVICE_UNAVAILABLE,
+}
 
 _REFRESH_SCRIPT = """
 const refreshStatus = document.getElementById('refresh-status');
@@ -44,10 +58,12 @@ async function refreshRuns() {
       refreshStatus.textContent = body;
       return;
     }
-    const next = new DOMParser().parseFromString(body, 'text/html').querySelector('.saved-runs');
+    const documentUpdate = new DOMParser().parseFromString(body, 'text/html');
+    const next = documentUpdate.querySelector('.saved-runs');
     const focus = document.activeElement;
     if (!current.contains(focus) && !profileList.contains(focus)) {
       current.replaceWith(next);
+      document.querySelector('main > header p').textContent = documentUpdate.querySelector('main > header p').textContent;
       updateRunFilters();
       updateProfiling();
     }
@@ -67,9 +83,17 @@ def _diagnostic(error):
     return f"[{error.code}] {error}"
 
 
+class _FileStamp(NamedTuple):
+    device: int
+    inode: int
+    size: int
+    mtime_ns: int
+    ctime_ns: int
+
+
 def _file_stamp(path):
     metadata = path.stat()
-    return (
+    return _FileStamp(
         metadata.st_dev,
         metadata.st_ino,
         metadata.st_size,
@@ -97,23 +121,63 @@ def _history_stamps(inputs, include_event_files):
     return stamps
 
 
-def _index_cache(inputs, stamps, previous, include_event_files):
+def _index_cache(inputs, stamps, previous, include_event_files, *, require_receipt=False):
     """Keep validated summaries for the runs in the current history."""
     cache = {}
     for name, stamp in stamps.items():
         entry = previous.get(name)
         if entry is None or entry[0] != stamp:
-            run, redactions = _read_index_run(name, inputs[name], include_event_files)
+            run, redactions = _read_index_run(
+                name, inputs[name], include_event_files, require_receipt=require_receipt
+            )
             entry = (stamp, run, redactions)
         cache[name] = entry
     return cache
 
 
-def serve_history(directory, reference, port, *, include_event_files=False):
+def _writer_credential(path):
+    if path is None:
+        return None
+    try:
+        key = _read_bytes(Path(path), 256).strip()
+        if not _TOKEN_PATTERN.fullmatch(key):
+            raise ValueError
+    except (OSError, ValueError) as error:
+        raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-TOKEN") from error
+    return b"Bearer " + key
+
+
+def serve_history(
+    directory,
+    reference,
+    port,
+    *,
+    include_event_files=False,
+    writer_token_file=None,
+    visible_days=None,
+):
     """Watch saved snapshots from a private URL on IPv4 loopback."""
-    inputs = _history_inputs(directory, reference)
-    stamps = _history_stamps(inputs, include_event_files)
-    cached = _index_cache(inputs, stamps, {}, include_event_files)
+    authorization = _writer_credential(writer_token_file)
+    receiving = authorization is not None
+    if receiving:
+        try:
+            Path(directory).mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            raise BundleRenderError("SMONITOR-BUNDLE-HISTORY-SERVE") from error
+
+    def inventory():
+        inputs = _history_inputs(
+            directory, reference, allow_incomplete=receiving or visible_days is not None
+        )
+        stamps = _history_stamps(inputs, include_event_files)
+        if visible_days is not None:
+            cutoff = time_ns() - visible_days * _DAY_NS
+            stamps = {name: stamp for name, stamp in stamps.items() if stamp[0].mtime_ns >= cutoff}
+            inputs = {name: inputs[name] for name in stamps}
+        return inputs, stamps
+
+    inputs, stamps = inventory()
+    cached = _index_cache(inputs, stamps, {}, include_event_files, require_receipt=receiving)
     index_lock = Lock()
     prefix = f"/{token_urlsafe(24)}/"
     unavailable = escape(
@@ -135,7 +199,9 @@ def serve_history(directory, reference, port, *, include_event_files=False):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
-            if status_code == HTTPStatus.NOT_MODIFIED:
+            if status_code == HTTPStatus.UNAUTHORIZED:
+                self.send_header("WWW-Authenticate", "Bearer")
+            if status_code in {HTTPStatus.NOT_MODIFIED, HTTPStatus.NO_CONTENT}:
                 self.end_headers()
                 return
             payload = content.encode("utf-8")
@@ -144,10 +210,13 @@ def serve_history(directory, reference, port, *, include_event_files=False):
             self.end_headers()
             self.wfile.write(payload)
 
-        def do_GET(self):
+        def _on_loopback(self):
             port = self.server.server_port
             host = "127.0.0.1" if port == 80 else f"127.0.0.1:{port}"
-            if self.headers.get("Host") != host or not self.path.startswith(prefix):
+            return self.headers.get_all("Host") == [host]
+
+        def do_GET(self):
+            if not self._on_loopback() or not self.path.startswith(prefix):
                 self._reply(HTTPStatus.NOT_FOUND, HTTPStatus.NOT_FOUND.phrase)
                 return
             try:
@@ -164,15 +233,69 @@ def serve_history(directory, reference, port, *, include_event_files=False):
             else:
                 self._reply(HTTPStatus.OK, view, "text/html")
 
+        def do_PUT(self):
+            parts = self.path.split("/")
+            if (
+                not receiving
+                or not self._on_loopback()
+                or len(parts) != 4
+                or parts[:2] != ["", "receive"]
+            ):
+                self._reply(HTTPStatus.NOT_FOUND, HTTPStatus.NOT_FOUND.phrase)
+                return
+            headers = self.headers.get_all("Authorization", [])
+            if len(headers) != 1 or not compare_digest(headers[0].encode("latin-1"), authorization):
+                self._reply(HTTPStatus.UNAUTHORIZED, HTTPStatus.UNAUTHORIZED.phrase)
+                return
+            run, revision_text = parts[2:]
+            revision = int(revision_text) if _decimal(revision_text, 16) else 0
+            if not _valid_key(run, revision):
+                self._reply(
+                    HTTPStatus.BAD_REQUEST,
+                    _diagnostic(BundleRenderError("SMONITOR-BUNDLE-RECEIVE-KEY")),
+                )
+                return
+            self._put_snapshot(run, revision)
+
+        def _put_snapshot(self, run, revision):
+            lengths = self.headers.get_all("Content-Length", [])
+            input_error = _diagnostic(BundleRenderError("SMONITOR-BUNDLE-RECEIVE-INPUT"))
+            if (
+                len(lengths) != 1
+                or self.headers.get("Transfer-Encoding") is not None
+                or self.headers.get_content_type() != "application/json"
+                or not _decimal(lengths[0], 16)
+            ):
+                self._reply(HTTPStatus.BAD_REQUEST, input_error)
+                return
+            size = int(lengths[0])
+            if size > _MAX_SNAPSHOT_BYTES:
+                self._reply(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, input_error)
+                return
+            try:
+                raw = self.rfile.read(size)
+                if len(raw) != size:
+                    raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-INPUT")
+                _receive_bytes(raw, directory, run=run, revision=revision)
+            except TimeoutError:
+                self._reply(HTTPStatus.BAD_REQUEST, input_error)
+            except BundleRenderError as error:
+                self._reply(
+                    _RECEIVE_STATUS.get(error.code, HTTPStatus.BAD_REQUEST), _diagnostic(error)
+                )
+            else:
+                self._reply(HTTPStatus.NO_CONTENT)
+
         def _index_data(self):
             nonlocal cached
             with index_lock:
-                inputs = _history_inputs(directory, reference)
-                stamps = _history_stamps(inputs, include_event_files)
+                inputs, stamps = inventory()
                 revision = f'"{sha256(json.dumps(stamps).encode("ascii")).hexdigest()}"'
                 if self.headers.get("If-None-Match") == revision:
                     return revision, None
-                cached = _index_cache(inputs, stamps, cached, include_event_files)
+                cached = _index_cache(
+                    inputs, stamps, cached, include_event_files, require_receipt=receiving
+                )
                 return revision, cached
 
         def _index(self):
@@ -185,10 +308,11 @@ def serve_history(directory, reference, port, *, include_event_files=False):
             for name, (_, run, policy) in entries.items():
                 views[name] = run
                 redactions = redactions.combine(policy)
-            links = self._links(views)
+            current_reference = reference if reference in views else None
+            links = self._links(views, current_reference)
             page = _index_page(
                 views,
-                reference,
+                current_reference,
                 links,
                 redactions,
                 refresh_script=_REFRESH_SCRIPT,
@@ -197,17 +321,22 @@ def serve_history(directory, reference, port, *, include_event_files=False):
             )
             self._reply(HTTPStatus.OK, page, "text/html", revision=revision)
 
-        def _links(self, views):
-            return _run_links(((name, quote(name, safe="")) for name in views), reference)
+        def _links(self, views, current_reference):
+            return _run_links(((name, quote(name, safe="")) for name in views), current_reference)
 
         def _view(self, path):
-            inputs = _history_inputs(directory, reference)
-            views, redactions = _read_history(inputs, include_event_files)
-            for name, (details_file, comparison_file) in self._links(views).items():
-                if path == details_file:
-                    return _details_page(name, views[name], comparison_file)
-                if path == comparison_file:
-                    return _compare_page(name, reference, views, redactions, details_file)
+            inputs, _ = inventory()
+            current_reference = reference if reference in inputs else None
+            for name, (details_file, comparison_file) in self._links(
+                inputs, current_reference
+            ).items():
+                if path in {details_file, comparison_file}:
+                    views, redactions = _read_history(
+                        inputs, include_event_files, require_receipt=receiving
+                    )
+                    if path == details_file:
+                        return _details_page(name, views[name], comparison_file)
+                    return _compare_page(name, current_reference, views, redactions, details_file)
             return None
 
     try:
@@ -218,3 +347,7 @@ def serve_history(directory, reference, port, *, include_event_files=False):
         return
     except OSError as error:
         raise BundleRenderError("SMONITOR-BUNDLE-HISTORY-SERVE") from error
+
+
+def _decimal(value, max_digits):
+    return 0 < len(value) <= max_digits and value.isascii() and value.isdecimal()

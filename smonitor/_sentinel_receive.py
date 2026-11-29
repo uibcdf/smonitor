@@ -36,13 +36,17 @@ def _unique_object(pairs):
     return result
 
 
-def _read_json(path, limit):
+def _read_bytes(path, limit):
     if not path.is_file():
         raise ValueError
     with path.open("rb") as stream:
         raw = stream.read(limit + 1)
     if len(raw) > limit:
         raise ValueError
+    return raw
+
+
+def _decode_json(raw):
     return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
 
 
@@ -109,7 +113,19 @@ def receive_snapshot(source, directory, *, run, revision):
     if not _valid_key(run, revision):
         raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-KEY")
     try:
-        snapshot = _read_json(Path(source), _MAX_SNAPSHOT_BYTES)
+        raw = _read_bytes(Path(source), _MAX_SNAPSHOT_BYTES)
+    except (OSError, ValueError) as error:
+        raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-INPUT") from error
+    return _receive_bytes(raw, directory, run=run, revision=revision)
+
+
+def _receive_bytes(raw, directory, *, run, revision):
+    if not _valid_key(run, revision):
+        raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-KEY")
+    try:
+        if not 0 < len(raw) <= _MAX_SNAPSHOT_BYTES:
+            raise ValueError
+        snapshot = _decode_json(raw)
     except (OSError, ValueError, RecursionError) as error:
         raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-INPUT") from error
     if not _valid_snapshot(snapshot):
@@ -125,7 +141,7 @@ def receive_snapshot(source, directory, *, run, revision):
             if destination.is_symlink():
                 raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-STORAGE")
             if destination.exists():
-                previous = _read_json(destination, _MAX_RECEIPT_BYTES)
+                previous = _decode_json(_read_bytes(destination, _MAX_RECEIPT_BYTES))
                 old_snapshot = _receipt_snapshot(previous)
                 if previous["run"] != run:
                     raise BundleRenderError("SMONITOR-BUNDLE-RECEIVE-STORAGE")

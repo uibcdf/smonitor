@@ -180,6 +180,29 @@ receipt. Older revisions and conflicting data at the same revision are
 rejected. The receiver serializes writes for each run and replaces its receipt
 atomically. Use an operator-owned local receiving directory.
 
+### Try team access on loopback
+
+Create a private token file containing one random URL-safe token of 32–128
+characters. Keep the token under the operator's filesystem permissions and
+give it to the client allowed to submit snapshots.
+
+```bash
+smonitor history team-runs --reference run-analysis-01 --serve 8765 \
+    --receive-token-file writer.key --visible-days 7
+```
+
+The printed URL grants read access to the local session. A client submits
+the prepared JSON with `PUT /receive/<run>/<revision>`, `Content-Type:
+application/json`, and an `Authorization: Bearer <token>` header. Successful
+updates and identical retries return `204`. The team view reads validated
+receipts in its receiving directory.
+
+The optional window is measured from a receipt file's last accepted write.
+An identical retry leaves its age intact. Expiry hides a run from the index
+and its direct report or comparison links. If the reference expires, the
+remaining runs can still be inspected. The window governs visibility through
+this server. Manage on-disk retention separately in the receiving directory.
+
 ## Privacy controls
 
 - `--drop-extra` removes the event's `extra` payload. It also omits values

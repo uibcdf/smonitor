@@ -99,6 +99,14 @@ CODES = {
         "message": "The input is not a valid Sentinel exchange snapshot of at most 64 KiB.",
         "user_hint": "Use the JSON file produced by smonitor prepare-share.",
     },
+    "SMONITOR-BUNDLE-RECEIVE-TOKEN": {
+        "message": "The Sentinel writer token file is invalid or unavailable.",
+        "user_hint": "Supply a local file with one random URL-safe token of 32–128 characters.",
+    },
+    "SMONITOR-BUNDLE-TEAM-RECEIPT": {
+        "message": "The team history requires a validated receipt for run {run}.",
+        "user_hint": "Use smonitor receive to populate the team history with prepared snapshots.",
+    },
     "SMONITOR-BUNDLE-RECEIVE-KEY": {
         "message": "The Sentinel run identifier or revision is invalid.",
         "user_hint": "Use a lower-case run identifier and a positive integer revision.",

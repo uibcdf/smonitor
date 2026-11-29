@@ -365,7 +365,7 @@ def _page(title, subtitle, content, *, style="", script="", local_refresh=False)
 """
 
 
-def _load_inputs(bundle_path, events_path, *, include_event_file=False):
+def _load_inputs(bundle_path, events_path, *, include_event_file=False, require_receipt=False):
     try:
         bundle = _load_bundle(bundle_path)
     except (OSError, ValueError, RecursionError) as error:
@@ -378,6 +378,8 @@ def _load_inputs(bundle_path, events_path, *, include_event_file=False):
             bundle = _receipt_snapshot(bundle)
         except ValueError as error:
             raise BundleRenderError("SMONITOR-BUNDLE-RENDER-INVALID") from error
+    elif require_receipt:
+        raise BundleRenderError("SMONITOR-BUNDLE-RENDER-INVALID")
     events = bundle.get("events", [])
     schema = bundle.get("schema")
     if isinstance(schema, str) and schema.startswith(_SENTINEL_SNAPSHOT_SCHEMA_PREFIX):
