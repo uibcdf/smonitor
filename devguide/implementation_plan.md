@@ -20,6 +20,11 @@ verified retry from delivery 1. Keep capture explicit and selectors
 redaction-aware. The established release qualification gates apply when
 preparing public artifacts.
 
+The local check for delivery 2 exercises the
+[collective diagnostic baseline](collective_evidence_pack.md#cross-library-diagnostic-baseline).
+It compares independent passing runs and rejects a new diagnostic identity
+or a capture that dropped an extension, while preserving pytest's outcome.
+
 ## Next development steps
 
 The [2026-11-28 development checkpoint](README.md#development-checkpoint-2026-11-28)

@@ -105,7 +105,58 @@ the three sibling imports. It passed with one extension record for
 `ARG-ERR-VAL-001`. The corrected call succeeded and the artifact passed
 `smonitor pytest-check --require-diagnostics`, using the package directories
 that contain each provider's `_smonitor.py` as the provider roots.
-The permanent bridge check is listed in the [next development steps](implementation_plan.md#next-development-steps).
+
+### Permanent Pytest Receptor check
+
+The [collective test module](../tests/e2e/test_collective_error_path.py) runs the
+same scenario with fresh imports and in a dedicated pytest subprocess that keeps
+SMonitor's installed observer attached. The subprocess verifies that the
+corrected quantity is accepted without another `ARG-ERR-VAL-001` diagnostic.
+The parent requires a passing pytest outcome and a complete artifact that passes
+SMonitor's diagnostic policy with `require_diagnostics=True`. It checks that
+the code appears in the test's call phase with the invalid quantity's
+correlation ID.
+
+```bash
+SMONITOR_REQUIRE_COLLECTIVE_E2E=1 python -B -m pytest --receptor=llm \
+  -o 'receptor_rerun_command=python -m pytest' \
+  tests/e2e/test_collective_error_path.py tests/test_pytest_bridge.py \
+  tests/test_support_library_bootstrap.py
+```
+
+Nine tests passed locally in `MolI_dev@3.14` with Python 3.14.10 and the
+published Pytest Receptor 1.2.2. The clean sibling snapshots were ArgDigest
+`6ab0b8ba63398a4451411b37a0a17af6a3190561`, DepDigest
+`60179c1f94c81045902557d1ca9599d4827160b8`, and PyUnitWizard
+`3be57cecd12592884bca88b6ce54d5e1cbbaa744`. A control in a disposable copy
+reloaded SMonitor in the subprocess and failed the gate with
+`diagnostics_missing`.
+
+### Cross-library diagnostic baseline
+
+The collective test now builds an identity baseline with
+`smonitor pytest-baseline` from a passing reference run. That run records the
+expected `ARG-ERR-VAL-001` for the invalid length and verifies the corrected
+call. Each check runs `smonitor pytest-check` against the same baseline and
+the declared provider catalogs.
+
+| Evidence | Pytest result | Diagnostic policy |
+| --- | --- | --- |
+| An independent repeat of the reference | PASS | Exit 0 with the same expected identity. The event retains its test phase and correlation ID. |
+| The same workflow with a second ArgDigest validation error | PASS | Exit 1 with `new_diagnostic_identity` for `ARG-ERR-TYPE-001`. |
+| The second error arrives after the 65,536-byte artifact cap | PASS | Exit 1 with `artifact_truncated`, `extensions_incomplete`, and `extensions_dropped`. The finalized artifact preserves the outcome of 162 passing cases. |
+
+The capped run retains the known reference event and drops the new one. A
+policy check must still reject that capture even though the retained identity
+set agrees with the reference. The extra passing cases exist to reach the cap;
+the diagnostic identities come from the libraries' validation paths.
+
+```bash
+SMONITOR_REQUIRE_COLLECTIVE_E2E=1 python -B -m pytest --receptor=llm \
+  -o 'receptor_rerun_command=python -m pytest' \
+  tests/e2e/test_collective_error_path.py tests/test_pytest_policy.py \
+  tests/test_pytest_bridge.py tests/test_support_library_bootstrap.py
+```
 
 ## 4. Shared status template
 
@@ -130,7 +181,6 @@ The earlier checkpoint used SMonitor 0.11.4 at `cabb2d0`.
 
 ## 6. Pending collective closures (from SMonitor perspective)
 
-- cover the collective error and correction flow with the Receptor bridge attached,
 - finalize cross-library traceability label contract by failure class,
 - lock collective evidence for profile parity across all sibling libraries,
 - confirm host-level health validation path across all four layers.
