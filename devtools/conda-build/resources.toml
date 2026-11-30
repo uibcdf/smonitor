@@ -4,6 +4,7 @@ reason = "Pure Python diagnostics with generated version, CLI, optional pytest e
 required_paths = [
   "site-packages/smonitor/__init__.py",
   "site-packages/smonitor/_version.py",
+  "site-packages/smonitor/_bundle_input.py",
   "site-packages/smonitor/_diagnostics.py",
   "site-packages/smonitor/_html_history.py",
   "site-packages/smonitor/_html_index.py",
@@ -12,6 +13,7 @@ required_paths = [
   "site-packages/smonitor/_sentinel_receive.py",
   "site-packages/smonitor/_sentinel_send.py",
   "site-packages/smonitor/_sentinel_snapshot.py",
+  "site-packages/smonitor/guidance.py",
   "site-packages/smonitor/profiling.py",
   "site-packages/smonitor/_call_observation.py",
   "site-packages/smonitor/_process_observation.py",
