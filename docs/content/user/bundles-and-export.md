@@ -62,10 +62,12 @@ and shows groups with a diagnostic code available in either bundle. Each run
 also has its own incident summary and exported event rows. For directory
 exports, select their separate rows with `--events` and `--previous-events`.
 
-The profiling table ranks functions and spans by the current P95 per call in
-milliseconds. It shows the previous P95 and the samples used out of recorded
-calls when those fields are available. Compare the same workloads to interpret
-timing changes.
+The profiling table initially ranks functions and spans by current P95 per
+call in milliseconds. In **Order by**, choose **Largest P95 increase** to
+bring the largest increases from the reference to the top. Timings that lack
+either P95 appear after the paired timings in that order. The table shows
+the samples used out of recorded calls where available. Compare matching
+workloads with enough samples to interpret timing changes.
 
 Both run views apply the combined redaction settings. Fingerprint redaction
 suppresses the incident comparison, and source redaction hides named profiling

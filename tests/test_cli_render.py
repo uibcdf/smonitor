@@ -512,9 +512,42 @@ def test_render_comparison_applies_redaction_to_both_views(tmp_path, monkeypatch
     page = output.read_text(encoding="utf-8")
     assert "Fingerprint redaction limits comparison" in page
     assert "Source redaction hides named profiling entries" in page
+    assert 'id="profiling-order"' not in page
     assert "***" in page
     for sensitive in ("PRIVATE-W001", "demo.selection", "demo.private", fingerprint):
         assert sensitive not in page
+
+
+def test_profiling_comparison_can_order_by_increase_with_incomplete_pairs(tmp_path, monkeypatch):
+    previous = _snapshot(
+        monkeypatch,
+        tmp_path / "previous.json",
+        [],
+        [
+            ("demo.expensive", 70.0),
+            ("demo.regression", 4.0),
+            ("demo.faster", 24.0),
+            ("demo.old", 6.0),
+        ],
+    )
+    current = _snapshot(
+        monkeypatch,
+        tmp_path / "current.json",
+        [],
+        [
+            ("demo.expensive", 72.0),
+            ("demo.new", 40.0),
+            ("demo.regression", 15.0),
+            ("demo.faster", 7.0),
+        ],
+    )
+    output = tmp_path / "comparison.html"
+    assert _run_render(monkeypatch, current, output, "--previous", str(previous)) == 0
+    page = output.read_text(encoding="utf-8")
+    timings = page.split('id="profiling-title"', 1)[1].split('id="current-run"', 1)[0]
+    assert '<option value="increase">Largest P95 increase</option>' in timings
+    assert 'data-increase-order="2 0 3 1 4"' in timings
+    assert "<td>4.000</td><td>15.000</td><td>+11.000</td><td>1 / 1</td><td>1 / 1</td>" in timings
 
 
 def test_render_comparison_needs_counts_to_report_absence(tmp_path, monkeypatch):

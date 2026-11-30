@@ -25,6 +25,27 @@ The local check for delivery 2 exercises the
 It compares independent passing runs and rejects a new diagnostic identity
 or a capture that dropped an extension, while preserving pytest's outcome.
 
+### Profiling regression pilot
+
+Delivery 3 exercised MolSysMT on 512 pentalanine structures in
+`MolI_dev@3.14`. Five groups ran the same workflow in fresh processes with
+profiling disabled, summary profiling enabled, and a controlled regression.
+Each run recorded 24 repetitions. The regression repeated the RMSD calculation
+twice within the same span. The RMSD and contact-map bytes agreed across all
+15 runs.
+
+The median per-run P95 of `trajectory.rmsd` rose from 27.3 to 84.2 ms, with
+24 of 24 samples used in each profiled run. In the representative comparison,
+the span was fifth by current P95 and first by increase from the reference.
+Sentinel now offers both orders and keeps the sample counts visible.
+
+A separate set of 30 alternating on/off pairs in one warmed process measured
+a median increase of 3.9 ms of CPU per 512-structure analysis (1.55%). The
+middle half of the paired differences ranged from -2.0 to 9.4 ms. These
+measurements used timing summaries with timeline retention disabled.
+Exporting one profiled summary bundle took 4.8 ms median wall time across
+the five reference runs. The paired timing excludes export.
+
 ## Next development steps
 
 The [2026-11-28 development checkpoint](README.md#development-checkpoint-2026-11-28)

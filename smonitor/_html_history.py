@@ -79,6 +79,27 @@ if (filters) {
 }
 """
 
+_PROFILING_ORDER_SCRIPT = """
+(() => {
+  const control = document.getElementById('profiling-order');
+  if (!control) return;
+  const table = control.closest('section').querySelector('table');
+  const body = table.tBodies[0];
+  const rows = Array.from(body.rows);
+  const byIncrease = control.dataset.increaseOrder.split(' ').map(index => rows[Number(index)]);
+  const headers = table.tHead.rows[0].cells;
+  function reorder() {
+    const byChange = control.value === 'increase';
+    for (const row of byChange ? byIncrease : rows) body.append(row);
+    headers[byChange ? 2 : 3].removeAttribute('aria-sort');
+    headers[byChange ? 3 : 2].setAttribute('aria-sort', 'descending');
+  }
+  control.addEventListener('change', reorder);
+  headers[2].setAttribute('aria-sort', 'descending');
+  control.parentElement.hidden = false;
+})();
+"""
+
 
 def _incident_comparison(current, previous, redactions):
     if current.shared or previous.shared:
@@ -200,6 +221,24 @@ def _hide_profiling_names(redactions):
     return "source" in redactions.fields or "human_summary.source" in redactions.fields
 
 
+def _profiling_order(changes):
+    if len(changes) < 2 or all(change is None for change in changes):
+        return ""
+
+    def order(index):
+        change = changes[index]
+        return change is None, -(change or 0)
+
+    by_increase = " ".join(map(str, sorted(range(len(changes)), key=order)))
+    return f"""
+<label hidden>Order by
+  <select id="profiling-order" data-increase-order="{by_increase}">
+    <option value="current">Current P95</option>
+    <option value="increase">Largest P95 increase</option>
+  </select>
+</label>"""
+
+
 def _profiling(current, previous, redactions):
     if _hide_profiling_names(redactions):
         return f'<p class="empty">{_PROFILING_NAMES_HIDDEN}</p>'
@@ -212,6 +251,10 @@ def _profiling(current, previous, redactions):
         if before is not None or after is not None:
             rows.append((name, before, after))
     rows.sort(key=lambda row: (row[2] is None, -(row[2] or 0), -(row[1] or 0), row[0]))
+    changes = [
+        after - before if before is not None and after is not None else None
+        for _, before, after in rows
+    ]
     table = _table(
         (
             "Function or span",
@@ -226,20 +269,16 @@ def _profiling(current, previous, redactions):
                 name,
                 _duration(before),
                 _duration(after),
-                _duration(after - before, signed=True)
-                if before is not None and after is not None
-                else None,
+                _duration(change, signed=True),
                 _samples(previous_timings.get(name)),
                 _samples(current_timings.get(name)),
             )
-            for name, before, after in rows
+            for (name, before, after), change in zip(rows, changes, strict=True)
         ],
         section="profiling-title",
         empty="Neither bundle contains P95 timing samples.",
     )
-    return (
-        '<p class="scope">Ranked by current P95 per call. Compare matching workloads.</p>' + table
-    )
+    return '<p class="scope">Compare matching workloads.</p>' + _profiling_order(changes) + table
 
 
 def render_comparison(
@@ -305,5 +344,5 @@ def _comparison_page(
         subtitle,
         content,
         style=_HISTORY_STYLE,
-        script=_FILTER_SCRIPT,
+        script=_FILTER_SCRIPT + _PROFILING_ORDER_SCRIPT,
     )
