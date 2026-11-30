@@ -167,6 +167,66 @@ def test_prepare_share_rejects_invalid_selection_without_overwrite(tmp_path, mon
     assert source.read_bytes() == before
 
 
+@pytest.mark.parametrize(
+    ("environment", "expected"),
+    [
+        (
+            {
+                "smonitor_version": "0.24.0",
+                "python": {"version": "3.14.10", "implementation": "LocalPython"},
+            },
+            {"smonitor_version": "0.24.0", "python": {"version": "3.14"}},
+        ),
+        ({"smonitor_version": "0.0.0+unknown", "python": {"version": "custom"}}, {}),
+    ],
+    ids=["public-version-and-coarse-python", "unknown-environment"],
+)
+def test_prepare_share_omits_unusable_environment_and_timings(
+    tmp_path, monkeypatch, environment, expected
+):
+    source = _rich_bundle(tmp_path / "rich.json")
+    bundle = json.loads(source.read_text(encoding="utf-8"))
+    bundle.update(environment, platform={"system": "CustomOS", "machine": "worker-42"})
+    bundle["report"]["timings"] = {
+        "trajectory.valid": {"p95_ms": 4.0, "count": -1},
+        "trajectory.unavailable": {"count": 4},
+    }
+    source.write_text(json.dumps(bundle), encoding="utf-8")
+    destination = tmp_path / "snapshot.json"
+
+    assert (
+        _command(
+            monkeypatch,
+            "prepare-share",
+            source,
+            "--out",
+            destination,
+            "--include-environment",
+            "--allow-timing",
+            "trajectory.valid",
+            "--allow-timing",
+            "trajectory.unavailable",
+        )
+        == 0
+    )
+
+    snapshot = json.loads(destination.read_text(encoding="utf-8"))
+    assert snapshot.pop("report")["timings"] == {"trajectory.valid": {"p95_ms": 4.0}}
+    for field in ("schema", "generated_at", "redactions"):
+        snapshot.pop(field)
+    assert snapshot == expected
+
+
+def test_prepare_share_requires_a_rich_bundle_report(tmp_path, monkeypatch, capsys):
+    source = tmp_path / "unusable.json"
+    source.write_text('{"report":null}', encoding="utf-8")
+    destination = tmp_path / "snapshot.json"
+
+    assert _command(monkeypatch, "prepare-share", source, "--out", destination) == 2
+    assert "SMONITOR-BUNDLE-SNAPSHOT-INPUT" in capsys.readouterr().err
+    assert not destination.exists()
+
+
 def test_shared_history_retains_zero_and_marks_unselected_counts(tmp_path, monkeypatch, capsys):
     before = _rich_bundle(tmp_path / "before.json", errors=0)
     after = _rich_bundle(tmp_path / "after.json")
@@ -312,6 +372,71 @@ def test_receive_rejects_invalid_payload_before_creating_a_history(
     error = capsys.readouterr().err
     assert "SMONITOR-BUNDLE-RECEIVE-INPUT" in error and "/private/path" not in error
     assert not inbox.exists()
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("smonitor_version", "0.24.0+1.g1234567"),
+        ("development", False),
+        ("python", {"version": "3.14.10"}),
+        ("platform", {"system": "CustomOS"}),
+        ("generated_at", "2026-11-28T23:00:00-06:00"),
+        ("redactions", {"drop_extra": False, "drop_context": True, "redact_fields": []}),
+        ("report", {"warnings_total": 2**53}),
+        ("report", {"context": {"label": "local metadata"}}),
+        ("report", {"timings": []}),
+    ],
+    ids=[
+        "build-identifier",
+        "development-marker",
+        "python-patch",
+        "unknown-platform",
+        "non-utc-timestamp",
+        "retained-extra",
+        "unsafe-count",
+        "additional-report-field",
+        "invalid-timing-map",
+    ],
+)
+def test_receive_rejects_snapshot_fields_outside_the_exchange_contract(
+    tmp_path, monkeypatch, capsys, field, value
+):
+    source = _prepare(monkeypatch, tmp_path / "snapshot.json")
+    payload = json.loads(source.read_text(encoding="utf-8"))
+    payload[field] = value
+    source.write_text(json.dumps(payload), encoding="utf-8")
+    inbox = tmp_path / "inbox"
+
+    assert _receive(monkeypatch, source, inbox) == 2
+    assert "SMONITOR-BUNDLE-RECEIVE-INPUT" in capsys.readouterr().err
+    assert not inbox.exists()
+
+
+def test_receive_does_not_replace_a_mismatched_receipt_or_invalid_revision_floor(
+    tmp_path, monkeypatch, capsys
+):
+    source = _prepare(monkeypatch, tmp_path / "snapshot.json")
+    inbox = tmp_path / "inbox"
+    assert _receive(monkeypatch, source, inbox, run="analysis") == 0
+    receipt = inbox / "run-analysis" / "bundle.json"
+    stored = json.loads(receipt.read_text(encoding="utf-8"))
+    stored["run"] = "different-analysis"
+    receipt.write_text(json.dumps(stored), encoding="utf-8")
+    before = receipt.read_bytes()
+
+    assert _receive(monkeypatch, source, inbox, run="analysis", revision=2) == 2
+    assert "SMONITOR-BUNDLE-RECEIVE-STORAGE" in capsys.readouterr().err
+    assert receipt.read_bytes() == before
+
+    folder = inbox / "run-retired"
+    folder.mkdir()
+    revision_floor = folder / ".retired-revision"
+    revision_floor.write_text("0", encoding="utf-8")
+    assert _receive(monkeypatch, source, inbox, run="retired", revision=2) == 2
+    assert "SMONITOR-BUNDLE-RECEIVE-STORAGE" in capsys.readouterr().err
+    assert revision_floor.read_text(encoding="utf-8") == "0"
+    assert not (folder / "bundle.json").exists()
 
 
 def test_receive_serializes_writers_and_preserves_a_receipt_after_write_error(
