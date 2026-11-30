@@ -95,7 +95,9 @@ def _parse_args() -> argparse.Namespace:
     )
     guidance_parser.add_argument("bundle", help="Path to the local rich bundle JSON file")
     guidance_parser.add_argument("--rules", required=True, help="Path to the local guidance JSON")
-    guidance_parser.add_argument("--events", help="Path to the separate events.jsonl for the bundle")
+    guidance_parser.add_argument(
+        "--events", help="Path to the separate events.jsonl for the bundle"
+    )
     guidance_parser.add_argument("--correlation-id", help="Select evidence from one tool attempt")
     history_parser = subparsers.add_parser(
         "history", help="View a local history of saved snapshots"
