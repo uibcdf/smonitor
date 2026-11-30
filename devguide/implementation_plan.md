@@ -46,6 +46,24 @@ measurements used timing summaries with timeline retention disabled.
 Exporting one profiled summary bundle took 4.8 ms median wall time across
 the five reference runs. The paired timing excludes export.
 
+### MolSys-AI recovery pilot
+
+Delivery 4 exercised `MolSysAIAgent` and `ToolExecutor` from the existing
+`molsys-ai-server/client` prototype at `389f06e`. The local pilot registered
+the MolSysMT contact map, used a fixed plan and `EchoModelClient`, and called
+SMonitor's [Python guidance API](../docs/content/user/audit-cli.md#query-diagnostic-guidance-as-json)
+inside the tool adapter. The application provided the approved `0.8 nm`
+cutoff and checked the corrected contact map against an independently
+calculated `8 angstroms` reference on 512 pentalanine structures.
+
+The adapter assigned a correlation ID to each invocation. Its rich bundle
+retained three failed attempts in the shared buffer. The new failed attempt
+received one action, a control with the argument redacted received none,
+and the successful retry held zero scoped diagnostic records. The unscoped
+retry bundle could still match the earlier failures. The Python guidance
+query took about 1 ms median over 30 reads of the same saved capture.
+The separate `molsys-ai-agent` package still owns production adoption.
+
 ## Next development steps
 
 The [2026-11-28 development checkpoint](README.md#development-checkpoint-2026-11-28)

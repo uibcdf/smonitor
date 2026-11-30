@@ -5,7 +5,6 @@ from __future__ import annotations
 from sys import float_info
 
 from ._bundle_input import _load_inputs, _mapping, _Redactions
-from ._guidance import _load_guidance
 from ._html_report import (
     _cards,
     _count,
@@ -17,6 +16,7 @@ from ._html_report import (
     _write_document,
 )
 from .bundle import _identity_deltas
+from .guidance import _load_guidance
 
 _PROFILING_NAMES_HIDDEN = "Source redaction hides named profiling entries."
 

@@ -71,6 +71,10 @@ CODES = {
         "message": "The bundle is unavailable or has an unsupported format for diagnostic guidance.",
         "user_hint": "Use a rich bundle JSON file and supply --events only for its separate JSONL file.",
     },
+    "SMONITOR-BUNDLE-GUIDANCE-CORRELATION": {
+        "message": "The guidance correlation ID is invalid.",
+        "user_hint": "Pass the exact nonempty correlation ID assigned to the tool attempt.",
+    },
     "SMONITOR-BUNDLE-RENDER-EXISTS": {
         "message": "The report destination already exists.",
         "user_hint": "Choose a new path for --out.",

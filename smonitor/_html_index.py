@@ -10,7 +10,6 @@ from pathlib import Path
 
 from ._bundle_input import _bundle_summary, _load_inputs, _mapping, _Redactions
 from ._diagnostics import BundleRenderError
-from ._guidance import _load_guidance
 from ._html_history import (
     _PROFILING_NAMES_HIDDEN,
     _comparison_page,
@@ -31,6 +30,7 @@ from ._html_report import (
     _write_document,
 )
 from .bundle import _SENTINEL_SNAPSHOT_SCHEMA
+from .guidance import _load_guidance
 
 _INDEX_STYLE = """
   .run-filter { margin-bottom: 1rem; }

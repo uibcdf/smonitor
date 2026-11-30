@@ -18,7 +18,6 @@ from urllib.parse import quote
 
 from ._bundle_input import _Redactions
 from ._diagnostics import BundleRenderError
-from ._guidance import _load_guidance
 from ._html_index import (
     _compare_page,
     _details_page,
@@ -38,6 +37,7 @@ from ._sentinel_receive import (
     _receive_bytes,
     _valid_key,
 )
+from .guidance import _load_guidance
 
 _WRITER_NAME = re.compile(r"[a-z0-9][a-z0-9_]{0,31}\Z")
 _RECEIVE_STATUS = {

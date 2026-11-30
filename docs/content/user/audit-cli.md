@@ -62,12 +62,27 @@ when the rule supplies only an action. The result contains selected rule text
 and numeric evidence coverage. It leaves raw messages, values, and paths in
 the original capture.
 
-`coverage` gives the number of exported event rows supplied to the command,
-retained incident samples, and rows or samples with a visible code, source,
-and argument after redaction. An event present in both places can contribute
-twice to coverage. An empty `matches` list means the available evidence
-matched no rule. Check the workflow outcome independently. The application
-owns the decision to rerun and supplies any scientific parameter.
+Pass `--correlation-id attempt-42` to select rows and incident samples whose
+top-level correlation ID is still visible after redaction and exactly
+matches `attempt-42`. Scoped results describe that selection with
+`coverage.scope` set to `correlation_id`. They omit the supplied ID.
+
+Long-lived development tools can evaluate the same rules in their process.
+
+```python
+from smonitor.guidance import evaluate_bundle_guidance
+
+result = evaluate_bundle_guidance(
+    "failed.json", "contacts-guidance.json", correlation_id="attempt-42"
+)
+```
+
+`coverage` counts the selected exported event rows, retained incident
+samples, and rows or samples with a visible code, source, and argument after
+redaction. An event present in both places can contribute twice to coverage.
+An empty `matches` list means the available evidence matched no rule. Check
+the workflow outcome independently. The application owns the decision to
+rerun and supplies any scientific parameter.
 
 Exit status `0` means the command processed the evidence, including a
 result with no matches. Unreadable rules or invalid inputs return `2`

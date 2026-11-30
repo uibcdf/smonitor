@@ -18,8 +18,8 @@ from ._bundle_input import (
     _summary_rows,
 )
 from ._diagnostics import BundleRenderError
-from ._guidance import _Guidance, _load_guidance, _matching_guidance
 from .bundle import _SENTINEL_SNAPSHOT_SCHEMA
+from .guidance import _Guidance, _load_guidance, _matching_guidance
 
 _STYLE = """
   * { box-sizing: border-box; }

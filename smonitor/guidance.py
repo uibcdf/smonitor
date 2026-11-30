@@ -6,10 +6,13 @@ import json
 from dataclasses import asdict, dataclass
 from itertools import chain
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from ._bundle_input import _bundle_summary, _incident_samples, _load_inputs, _mapping, _Redactions
 from ._diagnostics import BundleRenderError
+
+__all__ = ["evaluate_bundle_guidance"]
 
 _GUIDANCE_SCHEMA = "smonitor.bundle-guidance@1"
 
@@ -76,8 +79,28 @@ def _matching_guidance(events, guidance):
     return tuple(rule for key, rule in guidance.items() if key in matches), visible_selectors
 
 
-def evaluate_bundle_guidance(bundle_path, rules_path, *, events_path=None):
-    """Return actions from the supplied rules that match a rich bundle's visible evidence."""
+def _guidance_evidence(rows, redactions, correlation_id):
+    sanitized = map(redactions.sanitize_event, rows)
+    if correlation_id is None:
+        return len(rows), sanitized
+    selected = [row for row in sanitized if row.get("correlation_id") == correlation_id]
+    return len(selected), selected
+
+
+def evaluate_bundle_guidance(
+    bundle_path: str | Path,
+    rules_path: str | Path,
+    *,
+    events_path: str | Path | None = None,
+    correlation_id: str | None = None,
+) -> dict[str, Any]:
+    """Return actions from local rules that match a rich bundle's visible evidence.
+
+    Supply a correlation ID to select one attempt after redaction. Coverage
+    counts describe the selected evidence from the saved bundle.
+    """
+    if correlation_id is not None and not _visible_text(correlation_id):
+        raise BundleRenderError("SMONITOR-BUNDLE-GUIDANCE-CORRELATION")
     try:
         bundle, events = _load_inputs(bundle_path, events_path)
         if bundle.get("schema") is not None:
@@ -88,14 +111,18 @@ def evaluate_bundle_guidance(bundle_path, rules_path, *, events_path=None):
     rules = _load_guidance(rules_path)
     samples = list(_incident_samples(_bundle_summary(bundle)))
     redactions = _Redactions.from_bundle(bundle)
-    rows = map(redactions.sanitize_event, chain(events, samples))
-    matches, visible_selectors = _matching_guidance(rows, rules)
+    event_count, events = _guidance_evidence(events, redactions, correlation_id)
+    sample_count, samples = _guidance_evidence(samples, redactions, correlation_id)
+    matches, visible_selectors = _matching_guidance(chain(events, samples), rules)
+    coverage: dict[str, int | str] = {
+        "event_rows": event_count,
+        "incident_samples": sample_count,
+        "visible_selectors": visible_selectors,
+    }
+    if correlation_id is not None:
+        coverage["scope"] = "correlation_id"
     return {
         "schema": _GUIDANCE_SCHEMA,
-        "coverage": {
-            "event_rows": len(events),
-            "incident_samples": len(samples),
-            "visible_selectors": visible_selectors,
-        },
+        "coverage": coverage,
         "matches": [asdict(rule) for rule in matches],
     }

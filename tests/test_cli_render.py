@@ -252,6 +252,53 @@ def test_guidance_json_respects_sidecar_opt_in_and_bundle_redactions(
     assert redacted["coverage"] == {"event_rows": 1, "incident_samples": 0, "visible_selectors": 0}
 
 
+def test_guidance_can_scope_mixed_attempts_in_events_and_samples(
+    tmp_path, monkeypatch, capsys, guidance_file
+):
+    from smonitor.guidance import evaluate_bundle_guidance
+
+    guide, rule = guidance_file
+    manager = smonitor.configure(profile="user", handlers=[], event_buffer_size=8)
+    for attempt, argument in (("failed-attempt", rule["argument"]), ("new-attempt", "selection")):
+        manager.emit(
+            "ERROR",
+            "Invalid input",
+            code=rule["code"],
+            source=rule["source"],
+            correlation_id=attempt,
+            extra={"argument": argument},
+        )
+    bundle = write_bundle(tmp_path / "mixed.json")
+    previous = evaluate_bundle_guidance(bundle, guide, correlation_id="failed-attempt")
+    assert previous["matches"] == [rule]
+    assert "failed-attempt" not in json.dumps(previous)
+    assert previous["coverage"] == {
+        "scope": "correlation_id",
+        "event_rows": 1,
+        "incident_samples": 1,
+        "visible_selectors": 2,
+    }
+
+    assert _run_guidance(monkeypatch, bundle, guide, "--correlation-id", "new-attempt") == 0
+    current = json.loads(capsys.readouterr().out)
+    assert current["matches"] == []
+    assert current["coverage"] == previous["coverage"]
+    assert evaluate_bundle_guidance(bundle, guide)["matches"] == [rule]
+
+    redacted = write_bundle(tmp_path / "redacted.json", redact_fields=["correlation_id"])
+    masked = evaluate_bundle_guidance(redacted, guide, correlation_id="failed-attempt")
+    assert masked["matches"] == []
+    assert masked["coverage"] == {
+        "scope": "correlation_id",
+        "event_rows": 0,
+        "incident_samples": 0,
+        "visible_selectors": 0,
+    }
+    assert _run_guidance(monkeypatch, redacted, guide, "--correlation-id", "***") == 2
+    response = capsys.readouterr()
+    assert "SMONITOR-BUNDLE-GUIDANCE-CORRELATION" in response.err and response.out == ""
+
+
 def test_guidance_command_uses_rich_bundle_without_importing_html(tmp_path, guidance_file):
     guide, _ = guidance_file
     bundle = write_bundle(tmp_path / "bundle.json")
@@ -427,7 +474,8 @@ def test_importing_cli_leaves_renderer_unloaded():
             sys.executable,
             "-c",
             "import sys, smonitor.cli; "
-            "assert not {'smonitor._html_report', 'smonitor._html_history', "
+            "assert not {'smonitor.guidance', 'smonitor._bundle_input', "
+            "'smonitor._html_report', 'smonitor._html_history', "
             "'smonitor._html_index', 'smonitor._html_server'} & sys.modules.keys()",
         ],
         capture_output=True,
