@@ -64,7 +64,34 @@ five writes. The capture peak RSS increase was 2.66 MiB without the cap
 and below the measurement resolution with the cap. The capped report
 counted the 253,952 omitted records.
 
-The exact-candidate suite and independent maintainer adoption remain pending.
+### 0.27.0 candidate validation
+
+The Ixtlilton run validated `8c3f8df23c88b60f27a6eb9d74551ebce6e6abea`
+on Linux x86-64 with Python 3.14.10 in `MolI_dev@3.14`. MolSysMT
+`a8bf1f17` ran 64 analyses of 512 structures in each of three processes.
+All three scientific hashes agreed. The capped session published three
+intermediate checkpoints at 16, 32 and 48 analyses.
+
+| Capture | CPU per analysis | Retained series | Omitted timing records |
+| --- | ---: | ---: | ---: |
+| Profiling off | 268.98 ms | 0 | 0 |
+| Unrestricted profiling | 278.07 ms | 104 | 0 |
+| Capped at 48 series | 283.43 ms | 48 | 56 |
+
+The three intermediate writes used 20.39 ms of CPU in total, recorded
+separately from the analysis. RMSD stayed within tolerance (+0.95 ms P95).
+The last batch returned insufficient evidence due to the series limit, and
+the diagnostic audit recorded the controlled `MSM-ERR-ARG-001`.
+
+The full suite passed 1,118 tests with 92.34% branch coverage and all seven
+strict-schema tests. The 15 distribution input routes, Ruff and Sphinx
+passed. The isolated wheel `0.26.0+2.g8c3f8df` passed the profiling cap,
+the Python and CLI atomic export, and the Sentinel history checks. Its
+SHA-256 is `f714025c3200cbd680a1fc28676d1a67f16d32e80a94c2f0fa09bc5b18e10bf9`.
+The one-CPU unit took 1 min 56.149 s, peaked at 219.9 MiB and used zero swap.
+[Ixtlilton coordination record](https://git.uibcdf.org/MolI/MolI-Infraestructura/issues/1)
+
+Independent reproduction by another maintainer remains pending.
 
 ## 0.26.0 implementation plan
 
