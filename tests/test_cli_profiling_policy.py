@@ -182,3 +182,88 @@ def test_rich_bundle_applies_requested_profiling_metadata_redaction(tmp_path, mo
         == "private-workload"
     )
     assert "private-workload" not in hidden.read_text()
+
+
+def test_html_comparison_and_offline_history_use_the_same_policy(tmp_path, monkeypatch, capsys):
+    from smonitor._html_index import render_history
+
+    reports = tmp_path / "reports"
+    captures = {}
+    for name, timing in {
+        "reference": _timing(10.0),
+        "repeat": _timing(14.0),
+        "slow": _timing(15.0),
+        "short": _timing(20.0, 12),
+    }.items():
+        run = reports / name
+        run.mkdir(parents=True)
+        captures[name] = _capture(run / "bundle.json", {"trajectory.rmsd": timing})
+    policy = tmp_path / "criteria.json"
+    policy.write_text(json.dumps(_policy([_check()])), encoding="utf-8")
+    assert _evaluate(monkeypatch, captures["slow"], captures["reference"], policy) == 1
+    result = json.loads(capsys.readouterr().out)
+
+    output = tmp_path / "comparison.html"
+    command = [
+        "render",
+        captures["slow"],
+        "--previous",
+        captures["reference"],
+        "--out",
+        output,
+        "--profiling-policy",
+        policy,
+    ]
+    monkeypatch.setattr(sys, "argv", ["smonitor", *map(str, command)])
+    assert cli.main() == 0
+    section = output.read_text().split('id="profiling-policy-title"', 1)[1]
+    assert "Maximum increase (ms)" in section
+    assert "<td>10.000</td><td>15.000</td><td>+5.000</td><td>4.0</td>" in section
+    assert result["checks"][0]["delta_ms"] == 5
+
+    folder = tmp_path / "html"
+    command = [
+        "history",
+        reports,
+        "--reference",
+        "reference",
+        "--out",
+        folder,
+        "--profiling-policy",
+        policy,
+    ]
+    monkeypatch.setattr(sys, "argv", ["smonitor", *map(str, command)])
+    assert cli.main() == 0
+    page = (folder / "index.html").read_text()
+    assert '<select id="run-policy">' in page
+    for status in ("within_tolerance", "outside_tolerance", "insufficient_evidence"):
+        assert page.count(f'data-policy-status="{status}"') == 1
+    assert "pilot-512" not in page
+    comparisons = [path.read_text() for path in folder.glob("compare-*.html")]
+    assert any("Below the minimum sample count" in page for page in comparisons)
+
+    _capture(captures["short"], {"trajectory.rmsd": _timing(20.0)}, fields=["source"])
+    masked = render_history(
+        reports, "reference", tmp_path / "redacted", profiling_policy_path=policy
+    ).read_text()
+    assert masked.count('data-policy-status="insufficient_evidence"') == 3
+    assert "trajectory.rmsd" not in masked
+
+
+@pytest.mark.parametrize("mode", ["render", "history", "live"])
+def test_html_commands_report_invalid_policy_before_starting(tmp_path, monkeypatch, capsys, mode):
+    run = tmp_path / "reference"
+    run.mkdir()
+    bundle = _capture(run / "bundle.json", {})
+    output = tmp_path / "out"
+    args = {
+        "render": ["render", str(bundle), "--previous", str(bundle), "--out", str(output)],
+        "history": ["history", str(tmp_path), "--reference", "reference", "--out", str(output)],
+        "live": ["history", str(tmp_path), "--reference", "reference", "--serve"],
+    }
+    policy = tmp_path / "broken.json"
+    policy.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["smonitor", *args[mode], "--profiling-policy", str(policy)])
+    assert cli.main() == 2
+    assert "SMONITOR-BUNDLE-PROFILING-POLICY" in capsys.readouterr().err
+    assert not output.exists()

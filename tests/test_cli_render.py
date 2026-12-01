@@ -941,7 +941,19 @@ def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch,
     guide, rule = guidance_file
     reports = tmp_path / "reports"
     reference = "a & å"
+    policy = tmp_path / "profile.json"
+    policy.write_text(
+        json.dumps(
+            {
+                "schema": "smonitor.profiling-policy@1",
+                "workload_id": "live-test",
+                "checks": [{"name": "demo.private", "max_p95_increase_ms": 1, "min_samples": 1}],
+            }
+        ),
+        encoding="utf-8",
+    )
     capture = _snapshot(monkeypatch, reports / reference, ["PRIVATE-W001"], [("demo.private", 5.0)])
+    smonitor.get_manager().configure(profiling_hooks=[lambda: {"workload_id": "live-test"}])
     smonitor.get_manager().emit(
         "ERROR",
         "Invalid cutoff",
@@ -979,6 +991,8 @@ def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch,
             "--include-event-files",
             "--guidance",
             str(guide),
+            "--profiling-policy",
+            str(policy),
         ],
     )
     runner = Thread(target=cli.main, daemon=True)
@@ -1003,10 +1017,12 @@ def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch,
         assert status == 200 and ref_page in initial and "refreshRuns" in initial
         assert "data-code-counts=" in initial and "PRIVATE-W001" in initial
         assert "data-timings=" in initial and "demo.private" in initial
+        assert '<select id="run-policy">' in initial
         assert "Diagnostic guidance" not in initial
         assert revision is not None
         assert reads == [reference]
         guide.unlink()
+        policy.unlink()
         reads_before_poll = len(reads)
         assert read(base + "index.html", {"If-None-Match": revision}) == (304, "", revision)
         assert len(reads) == reads_before_poll
@@ -1046,6 +1062,7 @@ def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch,
         assert status == 200 and "compare-new.html" in updated and ref_page in updated
         assert "data-code-counts=" not in updated and "PRIVATE-W001" not in updated
         assert "data-timings=" not in updated and "demo.private" not in updated
+        assert 'data-policy-status="insufficient_evidence"' in updated
         assert reads == [reference, reference, "new", "new"]
         for page in (ref_page, "compare-new.html"):
             status, content, _ = read(base + page)
@@ -1054,6 +1071,11 @@ def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch,
             assert "Diagnostic guidance" not in content
             if page == "compare-new.html":
                 assert content.count("<td>Fingerprint counts redacted</td>") == 2
+                assert 'id="profiling-policy-title"' in content
+                assert (
+                    "Insufficient evidence. Source redaction hides named profiling entries."
+                    in content
+                )
 
         valid.unlink()
         status, restored, _ = read(base + "index.html", {"If-None-Match": masked_revision})

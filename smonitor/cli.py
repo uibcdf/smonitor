@@ -97,6 +97,7 @@ def _parse_args() -> argparse.Namespace:
     render_parser.add_argument("--previous", help="Previous rich bundle for a run comparison")
     render_parser.add_argument("--previous-events", help="Separate events.jsonl for --previous")
     render_parser.add_argument("--guidance", help="Path to a local JSON diagnostic guidance file")
+    render_parser.add_argument("--profiling-policy", help="Evaluate a local JSON profiling policy")
     guidance_parser = subparsers.add_parser(
         "guidance", help="List matching diagnostic guidance as JSON"
     )
@@ -127,6 +128,7 @@ def _parse_args() -> argparse.Namespace:
         help="Use separate events.jsonl files from the run folders",
     )
     history_parser.add_argument("--guidance", help="Path to a local JSON diagnostic guidance file")
+    history_parser.add_argument("--profiling-policy", help="Evaluate a local JSON profiling policy")
     writer_options = history_parser.add_mutually_exclusive_group()
     writer_options.add_argument(
         "--receive-token-file",
@@ -165,8 +167,11 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--check-source", default="smonitor.cli")
     parser.add_argument("--check-event", default=None, help="JSON event override for check")
     args = parser.parse_args()
-    if args.command == "render" and args.previous_events is not None and args.previous is None:
-        render_parser.error("--previous-events requires --previous")
+    if args.command == "render" and args.previous is None:
+        if args.previous_events is not None:
+            render_parser.error("--previous-events requires --previous")
+        if args.profiling_policy is not None:
+            render_parser.error("--profiling-policy requires --previous")
     if args.command == "history" and args.serve is not None and not 0 <= args.serve <= 65535:
         history_parser.error("--serve requires a port between 0 and 65535")
     if args.command == "history":
@@ -241,7 +246,7 @@ def main() -> int:
         return 0
 
     if args.command == "render":
-        from smonitor._diagnostics import BundleRenderError
+        from smonitor._diagnostics import BundleRenderError, ProfilingPolicyError
 
         try:
             if args.previous is None:
@@ -260,15 +265,16 @@ def main() -> int:
                     events_path=args.events,
                     previous_events_path=args.previous_events,
                     guidance_path=args.guidance,
+                    profiling_policy_path=args.profiling_policy,
                 )
-        except BundleRenderError as error:
+        except (BundleRenderError, ProfilingPolicyError) as error:
             print(f"[{error.code}] {error}", file=sys.stderr)
             return 2
         print(path)
         return 0
 
     if args.command == "history":
-        from smonitor._diagnostics import BundleRenderError
+        from smonitor._diagnostics import BundleRenderError, ProfilingPolicyError
 
         try:
             if args.serve is not None:
@@ -283,6 +289,7 @@ def main() -> int:
                     writer_token_file=args.receive_token_file,
                     writers_file=args.writers_file,
                     visible_days=args.visible_days,
+                    profiling_policy_path=args.profiling_policy,
                 )
                 return 0
 
@@ -294,8 +301,9 @@ def main() -> int:
                 args.out,
                 include_event_files=args.include_event_files,
                 guidance_path=args.guidance,
+                profiling_policy_path=args.profiling_policy,
             )
-        except BundleRenderError as error:
+        except (BundleRenderError, ProfilingPolicyError) as error:
             print(f"[{error.code}] {error}", file=sys.stderr)
             return 2
         print(path)

@@ -47,9 +47,9 @@ def _sample_counts(timing):
     return sampled, recorded
 
 
-def _timing_observation(timing, p95) -> _TimingObservation:
+def _timing_observation(timing) -> _TimingObservation:
     sampled, recorded = _sample_counts(timing)
-    return {"p95_ms": p95, "sample_count": sampled, "count": recorded}
+    return {"p95_ms": _p95(timing), "sample_count": sampled, "count": recorded}
 
 
 def _sample_evidence(before, after, delta):
@@ -62,32 +62,33 @@ def _sample_evidence(before, after, delta):
     return "sample_counts_reported"
 
 
+def _compare_timing(name, current, previous) -> _TimingComparison | None:
+    previous_observation = _timing_observation(previous)
+    current_observation = _timing_observation(current)
+    before, after = previous_observation["p95_ms"], current_observation["p95_ms"]
+    if before is None and after is None:
+        return None
+    delta = after - before if before is not None and after is not None else None
+    return {
+        "name": name,
+        "previous": previous_observation,
+        "current": current_observation,
+        "delta_ms": delta,
+        "evidence": _sample_evidence(
+            previous_observation["sample_count"], current_observation["sample_count"], delta
+        ),
+    }
+
+
 def _timing_comparisons(current_report, previous_report) -> list[_TimingComparison]:
     current = _mapping(current_report.get("timings"))
     previous = _mapping(previous_report.get("timings"))
-    entries = []
-    for name in current.keys() | previous.keys():
-        if not name or name == "***":
-            continue
-        before_timing = previous.get(name)
-        after_timing = current.get(name)
-        before, after = _p95(before_timing), _p95(after_timing)
-        if before is None and after is None:
-            continue
-        delta = after - before if before is not None and after is not None else None
-        previous_observation = _timing_observation(before_timing, before)
-        current_observation = _timing_observation(after_timing, after)
-        entries.append(
-            {
-                "name": name,
-                "previous": previous_observation,
-                "current": current_observation,
-                "delta_ms": delta,
-                "evidence": _sample_evidence(
-                    previous_observation["sample_count"], current_observation["sample_count"], delta
-                ),
-            }
-        )
+    entries = [
+        entry
+        for name in current.keys() | previous.keys()
+        if name and name != "***"
+        if (entry := _compare_timing(name, current.get(name), previous.get(name))) is not None
+    ]
     entries.sort(
         key=lambda entry: (
             entry["current"]["p95_ms"] is None,

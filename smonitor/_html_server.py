@@ -27,6 +27,7 @@ from ._html_index import (
     _read_index_run,
     _run_links,
 )
+from ._profiling_policy import _load_policy
 from ._sentinel_receive import (
     _DAY_NS,
     _MAX_SNAPSHOT_BYTES,
@@ -130,14 +131,20 @@ def _history_stamps(inputs, include_event_files):
     return stamps
 
 
-def _index_cache(inputs, stamps, previous, include_event_files, *, require_receipt=False):
+def _index_cache(
+    inputs, stamps, previous, include_event_files, *, require_receipt=False, profiling_policy=None
+):
     """Keep validated summaries for the runs in the current history."""
     cache = {}
     for name, stamp in stamps.items():
         entry = previous.get(name)
         if entry is None or entry[0] != stamp:
             run, redactions = _read_index_run(
-                name, inputs[name], include_event_files, require_receipt=require_receipt
+                name,
+                inputs[name],
+                include_event_files,
+                require_receipt=require_receipt,
+                profiling_policy=profiling_policy,
             )
             entry = (stamp, run, redactions)
         cache[name] = entry
@@ -172,9 +179,11 @@ def serve_history(
     writer_token_file=None,
     writers_file=None,
     visible_days=None,
+    profiling_policy_path=None,
 ):
     """Watch saved snapshots from a private URL on IPv4 loopback."""
     guidance = _load_guidance(guidance_path)
+    profiling_policy = _load_policy(profiling_policy_path)
     authorization = (
         b"Bearer " + _read_writer_token(writer_token_file)
         if writer_token_file is not None
@@ -201,7 +210,14 @@ def serve_history(
         return inputs, stamps
 
     inputs, stamps = inventory()
-    cached = _index_cache(inputs, stamps, {}, include_event_files, require_receipt=receiving)
+    cached = _index_cache(
+        inputs,
+        stamps,
+        {},
+        include_event_files,
+        require_receipt=receiving,
+        profiling_policy=profiling_policy,
+    )
     index_lock = Lock()
     prefix = f"/{token_urlsafe(24)}/"
     unavailable = escape(
@@ -331,7 +347,12 @@ def serve_history(
                 if self.headers.get("If-None-Match") == revision:
                     return revision, None
                 cached = _index_cache(
-                    inputs, stamps, cached, include_event_files, require_receipt=receiving
+                    inputs,
+                    stamps,
+                    cached,
+                    include_event_files,
+                    require_receipt=receiving,
+                    profiling_policy=profiling_policy,
                 )
                 return revision, cached
 
@@ -355,6 +376,7 @@ def serve_history(
                 refresh_script=_REFRESH_SCRIPT,
                 status=status,
                 revision=revision,
+                profiling_policy=profiling_policy,
             )
             self._reply(HTTPStatus.OK, page, "text/html", revision=revision)
 
@@ -378,7 +400,14 @@ def serve_history(
                     )
                     if details:
                         return _details_page(name, views[name], comparison_file)
-                    return _compare_page(name, current_reference, views, redactions, details_file)
+                    return _compare_page(
+                        name,
+                        current_reference,
+                        views,
+                        redactions,
+                        details_file,
+                        profiling_policy=profiling_policy,
+                    )
             return None
 
     try:

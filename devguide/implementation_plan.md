@@ -2,14 +2,16 @@
 
 ## 0.26.0 implementation plan
 
-Make the Sentinel profiling comparison usable from the terminal. Start from
-the comparisons and the MolSysMT pilot in the `0.25.0` development checkpoint.
+Use the same profiling policy from the terminal and Sentinel. Start from the
+comparisons and the MolSysMT pilot in the `0.25.0` development checkpoint.
 
 | Order | Implementation | Done when |
 | --- | --- | --- |
 | 1 | Expose the shared profiling comparison as JSON through `smonitor compare --profiling`. | The JSON and the Sentinel run comparison use the same P95 values, deltas and sample evidence. Missing and redacted data have explicit states. |
 | 2 | Evaluate opt-in performance criteria for a selected workload and reference. | A caller can set the tolerance for a measured span. The result distinguishes within tolerance, outside tolerance and insufficient evidence. |
 | 3 | Exercise the CLI on the saved MolSysMT pilot and repeat the applicable measurements. | A reference, a controlled slowdown and a limited sample case produce the expected outcomes. The scientific output still agrees and the exact candidate passes manual validation. |
+| 4 | Show policy evidence in comparisons and filter the history by result. | The HTML and CLI agree, combined redactions apply, and unchanged live polls return empty HTTP 304 responses without reparsing bundles. |
+| 5 | Run a collective diagnostic and profiling pilot. | An independent repeat, an added diagnostic, a slowdown, and a short capture preserve the scientific result while exercising the two policies independently. |
 
 Keep collection explicit and retain the local workflow. Record the conditions
 under which the timings can be compared before applying any thresholds.
@@ -70,6 +72,48 @@ eight samples, the independent repeat stayed within tolerance (−0.09 ms).
 The controlled slowdown exceeded it (+40.21 ms), and the short capture
 reported insufficient evidence (two samples). The three full-capture
 scientific output hashes agreed.
+
+### Policy results in the Sentinel history
+
+The comparison and history use the CLI evaluator. The live server reads the
+policy at startup and keeps the timings for its selected checks alongside
+existing index summaries. [Sentinel usage](../docs/content/user/bundles-and-export.md#index-saved-runs-in-sentinel)
+
+A Chrome check exercised the three result filters against the four collective
+captures. Separate loopback measurements repeated the captures to build
+histories of 4 and 96 runs. In each history, with and without the policy,
+all 20 unchanged requests returned HTTP 304 with empty bodies and no bundle
+reads. Replacing one capture reloaded that capture and updated the result.
+The numbers are combined client and server CPU time in one process.
+
+| Runs | Policy | Median unchanged poll | Single capture update |
+| ---: | --- | ---: | ---: |
+| 4 | Off | 1.05 ms | 2.70 ms |
+| 4 | On | 1.05 ms | 2.58 ms |
+| 96 | Off | 2.74 ms | 9.34 ms |
+| 96 | On | 2.81 ms | 10.00 ms |
+
+The [collective pilot](collective_evidence_pack.md#collective-diagnostic-and-profiling-pilot)
+verified the diagnostic and profiling results independently against the same
+passing scientific workflow.
+
+### Profiling cost with many distinct names
+
+A bounded Linux/Python 3.14.10 probe filled the 1,024-sample window for each
+name through `Manager.record_timing`, with the timeline and handlers disabled.
+Each case used a fresh interpreter and one CPU. The export CPU column is the
+median of five summary-only writes after capture.
+
+| Timing names | Peak RSS increase during capture | Export CPU | Bundle size |
+| ---: | ---: | ---: | ---: |
+| 8 | 0.00 MiB | 0.91 ms | 15,303 B |
+| 128 | 0.62 MiB | 4.55 ms | 34,425 B |
+| 1,024 | 7.97 MiB | 35.29 ms | 177,814 B |
+
+The sampling window bounds memory per name. Generating names from values such
+as iteration IDs grows the number of series. Prefer fixed names for
+long-lived instrumented applications. These measurements used filled windows
+and quantify the cost of that case.
 
 ## 0.25.0 implementation plan
 

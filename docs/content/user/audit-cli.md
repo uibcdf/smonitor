@@ -127,6 +127,9 @@ with `--profiling`. Missing, mismatched or redacted workload IDs produce exit
 `3` without evaluating individual checks. Source redaction also prevents
 evaluation.
 
+Use the same policy in [the Sentinel comparison and saved-run history](bundles-and-export.md#compare-saved-runs-in-sentinel)
+with `render --previous` or `history --reference`.
+
 ## Query diagnostic guidance as JSON
 
 Use the same [local rules as Sentinel](bundles-and-export.md#add-diagnostic-guidance-to-a-report)

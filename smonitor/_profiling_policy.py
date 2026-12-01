@@ -9,10 +9,11 @@ from pathlib import Path
 from ._bundle_input import _count, _mapping, _unique_object
 from ._diagnostics import ProfilingPolicyError
 from ._profiling_comparison import (
+    _compare_timing,
     _hide_profiling_names,
     _load_profiling_inputs,
     _nonnegative_duration,
-    _timing_comparisons,
+    _timing_observation,
 )
 
 _POLICY_SCHEMA = "smonitor.profiling-policy@1"
@@ -30,6 +31,8 @@ def _valid_workload(value):
 
 
 def _load_policy(path):
+    if path is None:
+        return None
     try:
         policy = json.loads(
             Path(path).read_text(encoding="utf-8"), object_pairs_hook=_unique_object
@@ -73,14 +76,29 @@ def _workload_issue(current, previous, redactions, expected):
         return "profiling_redacted"
     if {"profiling_meta", "profiling_meta.workload_id"}.intersection(redactions.fields):
         return "workload_redacted"
-    observed = [
-        _mapping(report.get("profiling_meta")).get("workload_id") for report in (current, previous)
-    ]
-    if not all(map(_valid_workload, observed)):
+    observed = [_workload_id(report) for report in (current, previous)]
+    if None in observed:
         return "workload_unavailable"
     if any(workload != expected for workload in observed):
         return "workload_mismatch"
     return None
+
+
+def _workload_id(report):
+    value = _mapping(report.get("profiling_meta")).get("workload_id")
+    return value if _valid_workload(value) else None
+
+
+def _policy_report(report, policy):
+    timings = _mapping(report.get("timings"))
+    return {
+        "profiling_meta": {"workload_id": _workload_id(report)},
+        "timings": {
+            name: _timing_observation(timings.get(name))
+            for check in policy["checks"]
+            if (name := check["name"]) in timings
+        },
+    }
 
 
 def _check_timing(check, entry):
@@ -110,9 +128,7 @@ def _check_timing(check, entry):
     }
 
 
-def _evaluate_profiling_policy(current_path, previous_path, policy_path):
-    policy = _load_policy(policy_path)
-    current, previous, redactions = _load_profiling_inputs(current_path, previous_path)
+def _evaluate_policy(current, previous, redactions, policy):
     reason = _workload_issue(current, previous, redactions, policy["workload_id"])
     if reason is not None:
         return {
@@ -122,8 +138,14 @@ def _evaluate_profiling_policy(current_path, previous_path, policy_path):
             "checks": [],
         }
 
-    entries = {entry["name"]: entry for entry in _timing_comparisons(current, previous)}
-    checks = [_check_timing(check, entries.get(check["name"])) for check in policy["checks"]]
+    after = _mapping(current.get("timings"))
+    before = _mapping(previous.get("timings"))
+    checks = []
+    for check in policy["checks"]:
+        name = check["name"]
+        checks.append(
+            _check_timing(check, _compare_timing(name, after.get(name), before.get(name)))
+        )
     statuses = {check["status"] for check in checks}
     if "outside_tolerance" in statuses:
         status = "outside_tolerance"
@@ -133,3 +155,9 @@ def _evaluate_profiling_policy(current_path, previous_path, policy_path):
     else:
         status = "within_tolerance"
     return {"schema": _RESULT_SCHEMA, "status": status, "reason": reason, "checks": checks}
+
+
+def _evaluate_profiling_policy(current_path, previous_path, policy_path):
+    policy = _load_policy(policy_path)
+    current, previous, redactions = _load_profiling_inputs(current_path, previous_path)
+    return _evaluate_policy(current, previous, redactions, policy)

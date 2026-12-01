@@ -11,6 +11,7 @@ from pathlib import Path
 from ._bundle_input import _bundle_summary, _load_inputs, _mapping, _Redactions
 from ._diagnostics import BundleRenderError
 from ._html_history import (
+    _POLICY_STATUS_LABELS,
     _PROFILING_NAMES_HIDDEN,
     _comparison_page,
     _format_samples,
@@ -28,6 +29,7 @@ from ._html_report import (
     _write_document,
 )
 from ._profiling_comparison import _hide_profiling_names, _p95, _sample_counts
+from ._profiling_policy import _evaluate_policy, _load_policy, _policy_report
 from .bundle import _SENTINEL_SNAPSHOT_SCHEMA
 from .guidance import _load_guidance
 
@@ -183,6 +185,15 @@ profiling.hidden = false;
 updateProfiling();
 """
 
+_POLICY_FILTER = (
+    '<div class="run-facet"><label for="run-policy">Profiling policy result</label>'
+    '<select id="run-policy"><option value="">All results</option>'
+    + "".join(
+        f'<option value="{key}">{label}</option>' for key, label in _POLICY_STATUS_LABELS.items()
+    )
+    + "</select></div>"
+)
+
 _RUN_FILTERS = """
 <div class="run-filter" hidden>
   <div class="run-filter-controls">
@@ -198,6 +209,7 @@ _RUN_FILTERS = """
       <label for="run-environment">Environment</label>
       <select id="run-environment"></select>
     </div>
+    {policy_filter}
   </div>
   <p id="run-filter-result" role="status"></p>
 </div>"""
@@ -205,6 +217,7 @@ _RUN_FILTERS = """
 _FILTER_SCRIPT = """
 const codeSearch = document.getElementById('run-code');
 const filterResult = document.getElementById('run-filter-result');
+const policyFilter = document.getElementById('run-policy');
 const facets = [
   {key: 'version', select: document.getElementById('run-version'), all: 'All versions'},
   {key: 'environment', select: document.getElementById('run-environment'), all: 'All environments'},
@@ -217,14 +230,16 @@ function facetValue(run, key) {
 
 function filterRuns() {
   const query = codeSearch.value.trim().toUpperCase();
+  const policyStatus = policyFilter?.value;
   const runs = document.querySelectorAll('.saved-run');
-  const active = Boolean(query) || facets.some(facet => facet.select.value);
+  const active = Boolean(query || policyStatus) || facets.some(facet => facet.select.value);
   let matches = 0;
   let unavailable = 0;
   for (const run of runs) {
     const detail = run.querySelector('.code-matches');
     const data = run.dataset.codeCounts;
-    const inScope = facets.every(({key, select}) => !select.value || select.value === facetValue(run, key));
+    const inScope = (!policyStatus || run.dataset.policyStatus === policyStatus) &&
+      facets.every(({key, select}) => !select.value || select.value === facetValue(run, key));
 
     let count = 0;
     let covered = !run.dataset.shared;
@@ -270,6 +285,7 @@ function updateRunFilters() {
 }
 
 codeSearch.addEventListener('input', filterRuns);
+policyFilter?.addEventListener('change', filterRuns);
 for (const {select} of facets) select.addEventListener('change', filterRuns);
 codeSearch.closest('.run-filter').hidden = false;
 updateRunFilters();
@@ -351,9 +367,10 @@ class _IndexRun:
     shared: bool
     version: str | None
     environment: str | None
+    policy_report: dict | None
 
 
-def _summarize_run(report, exported_at, code_counts, shared, provenance):
+def _summarize_run(report, exported_at, code_counts, shared, provenance, *, profiling_policy=None):
     timings = _mapping(report.get("timings"))
     profiling = (
         "Available" if any(_p95(timing) is not None for timing in timings.values()) else None
@@ -376,10 +393,13 @@ def _summarize_run(report, exported_at, code_counts, shared, provenance):
         shared,
         metadata.get("Recorded SMonitor version"),
         environment or None,
+        _policy_report(report, profiling_policy) if profiling_policy is not None else None,
     )
 
 
-def _read_index_run(name, path, include_event_files, *, require_receipt=False):
+def _read_index_run(
+    name, path, include_event_files, *, require_receipt=False, profiling_policy=None
+):
     bundle, _ = _read_run(name, path, include_event_files, require_receipt=require_receipt)
     report = bundle["report"]
     summary = _bundle_summary(bundle)
@@ -390,12 +410,21 @@ def _read_index_run(name, path, include_event_files, *, require_receipt=False):
         _retained_codes(summary, (), include_zero=shared),
         shared,
         _shared_provenance(bundle) if shared else (),
+        profiling_policy=profiling_policy,
     )
     return run, _Redactions.from_bundle(bundle)
 
 
 def _run_card(
-    name, run, details_file, comparison_file, *, reference, profiling_hidden, codes_hidden
+    name,
+    run,
+    details_file,
+    comparison_file,
+    *,
+    reference,
+    profiling_hidden,
+    codes_hidden,
+    policy_status=None,
 ):
     metrics = "".join(
         f"<div><dt>{label}</dt><dd>{_html(value)}</dd></div>" for label, value in run.facts
@@ -420,6 +449,11 @@ def _run_card(
     )
     shared_attr = ' data-shared="true"' if run.shared else ""
     facets = ""
+    if policy_status is not None:
+        facets = f' data-policy-status="{policy_status}"'
+        metrics += (
+            f"<div><dt>Profiling policy</dt><dd>{_POLICY_STATUS_LABELS[policy_status]}</dd></div>"
+        )
     provenance = ""
     if run.shared:
         metadata = ["Shared snapshot"]
@@ -451,8 +485,32 @@ def _run_links(identifiers, reference):
     }
 
 
-def _index_page(views, reference, links, redactions, *, refresh_script="", status="", revision=""):
+def _policy_statuses(views, reference, redactions, policy):
+    if policy is None:
+        return {}
+    if reference is None:
+        return dict.fromkeys(views, "insufficient_evidence")
+    previous = views[reference].policy_report
+    return {
+        name: _evaluate_policy(run.policy_report, previous, redactions, policy)["status"]
+        for name, run in views.items()
+        if name != reference
+    }
+
+
+def _index_page(
+    views,
+    reference,
+    links,
+    redactions,
+    *,
+    refresh_script="",
+    status="",
+    revision="",
+    profiling_policy=None,
+):
     profiling_hidden = _hide_profiling_names(redactions)
+    policy_statuses = _policy_statuses(views, reference, redactions, profiling_policy)
     cards = [
         _run_card(
             name,
@@ -461,14 +519,18 @@ def _index_page(views, reference, links, redactions, *, refresh_script="", statu
             reference=reference,
             profiling_hidden=profiling_hidden,
             codes_hidden="code" in redactions.fields,
+            policy_status=policy_statuses.get(name),
         )
         for name, run in sorted(views.items(), key=_export_order, reverse=True)
     ]
     attributes = f' data-profiling-hidden="{_PROFILING_NAMES_HIDDEN}"' if profiling_hidden else ""
     if revision:
         attributes += f' data-revision="{escape(revision, quote=True)}"'
+    filters = _RUN_FILTERS.format(
+        policy_filter=_POLICY_FILTER if profiling_policy is not None else ""
+    )
     content = (
-        f'{_PROFILING_PANEL}<section><h2>Saved runs</h2>{status}{_RUN_FILTERS}<ul class="saved-runs"{attributes}>'
+        f'{_PROFILING_PANEL}<section><h2>Saved runs</h2>{status}{filters}<ul class="saved-runs"{attributes}>'
         + "".join(cards)
         + '</ul><p class="empty history-empty">No saved runs are visible.</p></section>'
     )
@@ -491,21 +553,29 @@ def _details_page(name, run, comparison_file):
     return _page(title, name, _history_nav(link) + _run_sections(run), style=_INDEX_STYLE)
 
 
-def _compare_page(name, reference, views, redactions, details_file):
+def _compare_page(name, reference, views, redactions, details_file, *, profiling_policy=None):
     return _comparison_page(
         views[name],
         views[reference],
         redactions,
         subtitle=f"{name} compared with {reference}",
         navigation=_history_nav(f'<a href="{details_file}">View run</a>'),
+        profiling_policy=profiling_policy,
     )
 
 
 def render_history(
-    directory, reference, output_dir, *, include_event_files=False, guidance_path=None
+    directory,
+    reference,
+    output_dir,
+    *,
+    include_event_files=False,
+    guidance_path=None,
+    profiling_policy_path=None,
 ) -> Path:
     """Create an offline HTML index with one reference for all run comparisons."""
     guidance = _load_guidance(guidance_path)
+    policy = _load_policy(profiling_policy_path)
     views, redactions = _read_history(
         _history_inputs(directory, reference), include_event_files, guidance=guidance
     )
@@ -527,7 +597,14 @@ def render_history(
                 if comparison_file:
                     saved = _write_document(
                         destination / comparison_file,
-                        _compare_page(name, reference, views, redactions, details_file),
+                        _compare_page(
+                            name,
+                            reference,
+                            views,
+                            redactions,
+                            details_file,
+                            profiling_policy=policy,
+                        ),
                     )
                     cleanup.callback(saved.unlink, missing_ok=True)
                 saved = _write_document(
@@ -539,13 +616,19 @@ def render_history(
                 _index_page(
                     {
                         name: _summarize_run(
-                            run.report, run.exported_at, run.code_counts, run.shared, run.provenance
+                            run.report,
+                            run.exported_at,
+                            run.code_counts,
+                            run.shared,
+                            run.provenance,
+                            profiling_policy=policy,
                         )
                         for name, run in views.items()
                     },
                     reference,
                     links,
                     redactions,
+                    profiling_policy=policy,
                 ),
             )
             cleanup.pop_all()

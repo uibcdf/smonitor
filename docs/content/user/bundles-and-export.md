@@ -77,6 +77,19 @@ marks missing P95 pairs and unavailable sample counts. It flags pairs with
 fewer than 20 samples on either side because their nominal upper 5% contains
 less than one sample. Compare matching workloads when interpreting timing changes.
 
+Pass a local [profiling policy](audit-cli.md#check-saved-timings-against-a-policy)
+to see its result in the comparison.
+
+```bash
+smonitor render current.json --previous previous.json --out sentinel.html \
+    --profiling-policy policy.json
+```
+
+The policy table shows the previous and current P95, increase limit and
+sample requirements for each check. The HTML command returns success when
+it writes the report. Use `smonitor compare --profiling-policy` to use the
+policy result as a shell exit status.
+
 Both run views apply the combined redaction settings. Fingerprint redaction
 suppresses the incident comparison, and source redaction hides named profiling
 entries. The generated viewer opens directly from disk with its data and
@@ -141,6 +154,13 @@ shows every saved run and marks unavailable values with a dash. Use matching
 workloads when interpreting changes. Source redaction hides named profiling
 entries across the history.
 
+Use `--profiling-policy policy.json` with `--out` or `--serve` to show a
+policy result for each run against the selected reference. Filter the list
+with **Profiling policy result** and open **Compare with reference** for
+the supporting timings and samples. A run with a missing or redacted
+workload ID shows **Insufficient evidence**. The history's combined
+redactions also apply to policy results.
+
 Pass `--include-event-files` to use adjacent `events.jsonl` files for runs with
 no embedded rows. Use it with event files from the same export as each
 `bundle.json`. The history applies the combined redactions from all snapshots
@@ -169,6 +189,10 @@ Add `--guidance contacts-guidance.json` to enable guidance in the live run
 details and comparisons. Sentinel reads the file at startup. Restart the
 server to use an updated rule file. Index refreshes still use bundle and
 event-file metadata.
+
+Sentinel also reads an optional profiling policy at startup. Restart the
+server after editing the policy. The selected result filter stays in place
+when the index refreshes.
 
 While the bundles stay the same, an index refresh only checks file metadata.
 When a bundle changes, the live index reloads that file and reuses validated

@@ -158,6 +158,37 @@ SMONITOR_REQUIRE_COLLECTIVE_E2E=1 python -B -m pytest --receptor=llm \
   tests/test_pytest_bridge.py tests/test_support_library_bootstrap.py
 ```
 
+### Collective diagnostic and profiling pilot
+
+[Run the pilot](../benchmarks/sentinel_collective.py) with the editable
+`MolI_dev@3.14` installation and a new output directory.
+
+```bash
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+export RAYON_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+python -B benchmarks/sentinel_collective.py "$runs"
+```
+
+Each case runs in a fresh Pytest Receptor session. ArgDigest validates a
+distance and PyUnitWizard converts it to Ångströms. The known invalid
+quantity supplies the reference diagnostic. Separate JSON files preserve the
+scientific value, diagnostic policy result, and profiling policy result.
+The repeat, diagnostic and slowdown cases record 24 samples each. The
+profiling policy allows a 10 ms increase with at least 20 samples per run.
+
+| Control | Pytest | Diagnostic policy | Profiling policy |
+| --- | --- | --- | --- |
+| Independent repeat | PASS | Within baseline | Within tolerance |
+| Added ArgDigest type diagnostic | PASS | New `ARG-ERR-TYPE-001` identity | Within tolerance |
+| Controlled delay inside the conversion span | PASS | Within baseline | Outside tolerance |
+| Capture with two samples | PASS | Within baseline | Insufficient evidence |
+
+The reference and all four controls recorded the same scientific value
+for `1 nm` expressed in Ångströms. The slowdown increased P95 by 20.44 ms
+relative to the reference, and the independent repeat changed by −0.03 ms.
+The pilot used ArgDigest `81f1c55`, DepDigest `5ef6b22`, and PyUnitWizard
+`e26492d` in `MolI_dev@3.14`.
+
 ## 4. Shared status template
 
 ```md

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ._bundle_input import _count, _load_inputs, _Redactions
+from ._bundle_input import _count, _load_inputs, _mapping, _Redactions
 from ._html_report import (
     _cards,
     _html,
@@ -15,8 +15,10 @@ from ._html_report import (
 from ._profiling_comparison import (
     _P95_TAIL_SAMPLE_COUNT,
     _hide_profiling_names,
+    _p95,
     _timing_comparisons,
 )
+from ._profiling_policy import _evaluate_policy, _load_policy
 from .bundle import _identity_deltas
 from .guidance import _load_guidance
 
@@ -26,6 +28,21 @@ _PROFILING_EVIDENCE_LABELS = {
     "sample_counts_unavailable": "Sample counts unavailable",
     "limited_samples": f"Fewer than {_P95_TAIL_SAMPLE_COUNT} samples",
     "sample_counts_reported": f"At least {_P95_TAIL_SAMPLE_COUNT} samples per run",
+}
+_POLICY_STATUS_LABELS = {
+    "within_tolerance": "Within tolerance",
+    "outside_tolerance": "Outside tolerance",
+    "insufficient_evidence": "Insufficient evidence",
+}
+_POLICY_REASON_LABELS = {
+    "profiling_redacted": _PROFILING_NAMES_HIDDEN,
+    "workload_redacted": "Workload ID redacted",
+    "workload_unavailable": "Workload ID unavailable",
+    "workload_mismatch": "Workload IDs do not match the policy",
+    "checks_incomplete": "One or more checks lack evidence",
+    "unpaired_p95": _PROFILING_EVIDENCE_LABELS["unpaired_p95"],
+    "sample_counts_unavailable": _PROFILING_EVIDENCE_LABELS["sample_counts_unavailable"],
+    "insufficient_samples": "Below the minimum sample count",
 }
 
 _HISTORY_STYLE = """
@@ -329,6 +346,56 @@ def _profiling(current, previous, redactions):
     )
 
 
+def _policy_section(current, previous, redactions, policy):
+    result = _evaluate_policy(current.report, previous.report, redactions, policy)
+    rows = []
+    before = _mapping(previous.report.get("timings"))
+    after = _mapping(current.report.get("timings"))
+    for check in result["checks"]:
+        name = check["name"]
+        rows.append(
+            (
+                name,
+                _duration(_p95(before.get(name))),
+                _duration(_p95(after.get(name))),
+                _duration(check["delta_ms"], signed=True),
+                str(check["max_p95_increase_ms"]),
+                check["previous_samples"],
+                check["current_samples"],
+                check["min_samples"],
+                _POLICY_STATUS_LABELS[check["status"]],
+                _POLICY_REASON_LABELS.get(check["reason"]),
+            )
+        )
+    status = _POLICY_STATUS_LABELS[result["status"]]
+    reason = _POLICY_REASON_LABELS.get(result["reason"])
+    heading = '<h3 id="profiling-policy-title">Profiling policy</h3>'
+    outcome = f'<p class="scope">{status}{f". {reason}" if reason else ""}</p>'
+    if not rows:
+        return heading + outcome
+    return (
+        heading
+        + outcome
+        + _table(
+            (
+                "Function or span",
+                "Previous P95 (ms)",
+                "Current P95 (ms)",
+                "Change (ms)",
+                "Maximum increase (ms)",
+                "Previous samples",
+                "Current samples",
+                "Minimum samples",
+                "Result",
+                "Evidence",
+            ),
+            rows,
+            section="profiling-policy-title",
+            empty="",
+        )
+    )
+
+
 def render_comparison(
     bundle_path,
     previous_path,
@@ -337,6 +404,7 @@ def render_comparison(
     events_path=None,
     previous_events_path=None,
     guidance_path=None,
+    profiling_policy_path=None,
 ):
     """Write a standalone comparison of two rich support bundles."""
     current_bundle, current_events = _load_inputs(bundle_path, events_path)
@@ -345,18 +413,30 @@ def render_comparison(
         _Redactions.from_bundle(previous_bundle)
     )
     guidance = _load_guidance(guidance_path)
+    policy = _load_policy(profiling_policy_path)
     current = _run_view(current_bundle, current_events, redactions, guidance=guidance)
     previous = _run_view(previous_bundle, previous_events, redactions, guidance=guidance)
-    return _write_document(output_path, _comparison_page(current, previous, redactions))
+    return _write_document(
+        output_path, _comparison_page(current, previous, redactions, profiling_policy=policy)
+    )
 
 
 def _comparison_page(
-    current, previous, redactions, *, subtitle="Local SMonitor run comparison", navigation=""
+    current,
+    previous,
+    redactions,
+    *,
+    subtitle="Local SMonitor run comparison",
+    navigation="",
+    profiling_policy=None,
 ):
     guidance_links = "".join(
         f'<a href="#{label.lower()}-guidance">{label} run guidance</a>'
         for label, run in (("Current", current), ("Previous", previous))
         if run.guidance
+    )
+    policy_section = (
+        _policy_section(current, previous, redactions, profiling_policy) if profiling_policy else ""
     )
     content = f"""
 {navigation}
@@ -377,6 +457,7 @@ def _comparison_page(
 </section>
 <section>
   <h2 id="profiling-title">Profiling</h2>
+  {policy_section}
   {_profiling(current, previous, redactions)}
 </section>
 <section class="run-detail">
