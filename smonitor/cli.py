@@ -38,7 +38,14 @@ def _parse_args() -> argparse.Namespace:
     compare_parser = subparsers.add_parser("compare", help="Compare two smonitor bundles")
     compare_parser.add_argument("current")
     compare_parser.add_argument("previous")
-    compare_parser.add_argument("--format", choices=["json", "markdown"], default="json")
+    comparison_output = compare_parser.add_mutually_exclusive_group()
+    comparison_output.add_argument("--format", choices=["json", "markdown"], default="json")
+    comparison_output.add_argument(
+        "--profiling", action="store_true", help="Compare saved P95 timings and samples as JSON"
+    )
+    comparison_output.add_argument(
+        "--profiling-policy", help="Evaluate saved P95 timings against a JSON policy"
+    )
     share_parser = subparsers.add_parser(
         "prepare-share", help="Prepare a limited local Sentinel snapshot"
     )
@@ -311,8 +318,24 @@ def main() -> int:
     if args.command == "compare":
         from smonitor._diagnostics import BundleComparisonError
 
+        exit_code = 0
         try:
-            diff = compare_bundles(args.current, args.previous)
+            if args.profiling_policy is not None:
+                from smonitor._profiling_policy import (
+                    _POLICY_EXIT_CODES,
+                    _evaluate_profiling_policy,
+                )
+
+                diff = _evaluate_profiling_policy(
+                    args.current, args.previous, args.profiling_policy
+                )
+                exit_code = _POLICY_EXIT_CODES[diff["status"]]
+            elif args.profiling:
+                from smonitor._profiling_comparison import _compare_profiling
+
+                diff = _compare_profiling(args.current, args.previous)
+            else:
+                diff = compare_bundles(args.current, args.previous)
         except BundleComparisonError as error:
             print(f"[{error.code}] {error}", file=sys.stderr)
             return 2
@@ -320,7 +343,7 @@ def main() -> int:
             print(format_bundle_comparison_markdown(diff))
         else:
             print(json.dumps(diff, indent=2))
-        return 0
+        return exit_code
 
     if args.command in {"pytest-check", "pytest-baseline"}:
         from smonitor.pytest_policy import (

@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import time_ns
 
+from ._bundle_input import _unique_object
 from ._diagnostics import BundleRenderError
 from ._sentinel_snapshot import _bounded_count, _valid_snapshot
 from .bundle import _SENTINEL_RECEIPT_SCHEMA
@@ -29,15 +30,6 @@ def _valid_key(run, revision):
         and _RUN_NAME.fullmatch(run) is not None
         and bool(_bounded_count(revision))
     )
-
-
-def _unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError
-        result[key] = value
-    return result
 
 
 def _read_bytes(path, limit):

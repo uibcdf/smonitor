@@ -59,6 +59,14 @@ CODES = {
         "message": "Invalid bundle comparison input.",
         "user_hint": "Compare two rich bundles or two supported identity bundles with consistent coverage.",
     },
+    "SMONITOR-BUNDLE-PROFILING-INPUT": {
+        "message": "A profiling comparison input could not be read.",
+        "user_hint": "Use local rich bundles or supported Sentinel snapshots or receipts.",
+    },
+    "SMONITOR-BUNDLE-PROFILING-POLICY": {
+        "message": "The profiling policy is invalid or unavailable.",
+        "user_hint": "Supply the policy schema, an explicit workload ID, and one set of bounds per span.",
+    },
     "SMONITOR-BUNDLE-RENDER-INVALID": {
         "message": "The HTML renderer could not read the bundle or its event rows.",
         "user_hint": "Use a rich bundle JSON file and supply --events only for its separate JSONL file.",
@@ -208,6 +216,14 @@ class BundleComparisonError(ValueError):
     def __init__(self):
         entry = CODES[self.code]
         super().__init__(entry["message"] + " " + entry["user_hint"])
+
+
+class ProfilingComparisonError(BundleComparisonError):
+    code = "SMONITOR-BUNDLE-PROFILING-INPUT"
+
+
+class ProfilingPolicyError(BundleComparisonError):
+    code = "SMONITOR-BUNDLE-PROFILING-POLICY"
 
 
 class BundleRenderError(ValueError):

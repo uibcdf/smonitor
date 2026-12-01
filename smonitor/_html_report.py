@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ._bundle_input import (
     _bundle_summary,
+    _count,
     _incident_samples,
     _load_inputs,
     _mapping,
@@ -78,10 +79,6 @@ class _RunView:
 
 def _text(value):
     return value if isinstance(value, str) and value else None
-
-
-def _count(value):
-    return value if type(value) is int and value >= 0 else None
 
 
 def _html(value):

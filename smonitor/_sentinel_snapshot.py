@@ -9,13 +9,13 @@ from itertools import islice
 
 from ._bundle_input import _mapping, _Redactions
 from ._diagnostics import BundleRenderError
-from ._html_history import _hide_profiling_names, _p95
 from ._html_report import (
     _count,
     _retained_codes,
     _timestamp_order,
     _write_document,
 )
+from ._profiling_comparison import _hide_profiling_names, _p95
 from .bundle import _IDENTITY_CODE, _SENTINEL_SNAPSHOT_SCHEMA, _load_bundle
 
 _MAX_SELECTION = 128

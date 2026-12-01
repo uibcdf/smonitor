@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-from sys import float_info
-
-from ._bundle_input import _load_inputs, _mapping, _Redactions
+from ._bundle_input import _count, _load_inputs, _Redactions
 from ._html_report import (
     _cards,
-    _count,
     _html,
     _page,
     _run_sections,
@@ -15,11 +12,21 @@ from ._html_report import (
     _table,
     _write_document,
 )
+from ._profiling_comparison import (
+    _P95_TAIL_SAMPLE_COUNT,
+    _hide_profiling_names,
+    _timing_comparisons,
+)
 from .bundle import _identity_deltas
 from .guidance import _load_guidance
 
 _PROFILING_NAMES_HIDDEN = "Source redaction hides named profiling entries."
-_P95_TAIL_SAMPLE_COUNT = 20
+_PROFILING_EVIDENCE_LABELS = {
+    "unpaired_p95": "Unpaired P95",
+    "sample_counts_unavailable": "Sample counts unavailable",
+    "limited_samples": f"Fewer than {_P95_TAIL_SAMPLE_COUNT} samples",
+    "sample_counts_reported": f"At least {_P95_TAIL_SAMPLE_COUNT} samples per run",
+}
 
 _HISTORY_STYLE = """
   main { max-width: 86rem; }
@@ -252,47 +259,16 @@ def _compare_shared_codes(current, previous):
     )
 
 
-def _p95(timing):
-    value = _mapping(timing).get("p95_ms")
-    return value if type(value) in (int, float) and 0 <= value <= float_info.max else None
-
-
 def _duration(value, *, signed=False):
     if value is None:
         return None
     return f"{value:+.3f}" if signed else f"{value:.3f}"
 
 
-def _sample_counts(timing):
-    timing = _mapping(timing)
-    recorded = _count(timing.get("count"))
-    sampled = _count(timing.get("sample_count"))
-    if recorded is None or (sampled is not None and sampled > recorded):
-        sampled = None
-    return sampled, recorded
-
-
-def _samples(timing):
-    sampled, recorded = _sample_counts(timing)
+def _format_samples(sampled, recorded):
     if recorded is None:
         return None
     return f"{sampled if sampled is not None else '—'} / {recorded}"
-
-
-def _profiling_evidence(previous, current, change):
-    if change is None:
-        return "Unpaired P95"
-    before, _ = _sample_counts(previous)
-    after, _ = _sample_counts(current)
-    if before is None or after is None:
-        return "Sample counts unavailable"
-    if min(before, after) < _P95_TAIL_SAMPLE_COUNT:
-        return f"Fewer than {_P95_TAIL_SAMPLE_COUNT} samples"
-    return f"At least {_P95_TAIL_SAMPLE_COUNT} samples per run"
-
-
-def _hide_profiling_names(redactions):
-    return "source" in redactions.fields or "human_summary.source" in redactions.fields
 
 
 def _profiling_order(changes):
@@ -316,19 +292,21 @@ def _profiling_order(changes):
 def _profiling(current, previous, redactions):
     if _hide_profiling_names(redactions):
         return f'<p class="empty">{_PROFILING_NAMES_HIDDEN}</p>'
-    current_timings = _mapping(current.report.get("timings"))
-    previous_timings = _mapping(previous.report.get("timings"))
+    entries = _timing_comparisons(current.report, previous.report)
     rows = []
-    for name in current_timings.keys() | previous_timings.keys():
-        before = _p95(previous_timings.get(name))
-        after = _p95(current_timings.get(name))
-        if before is not None or after is not None:
-            rows.append((name, before, after))
-    rows.sort(key=lambda row: (row[2] is None, -(row[2] or 0), -(row[1] or 0), row[0]))
-    changes = [
-        after - before if before is not None and after is not None else None
-        for _, before, after in rows
-    ]
+    for entry in entries:
+        before, after = entry["previous"], entry["current"]
+        rows.append(
+            (
+                entry["name"],
+                _duration(before["p95_ms"]),
+                _duration(after["p95_ms"]),
+                _duration(entry["delta_ms"], signed=True),
+                _format_samples(before["sample_count"], before["count"]),
+                _format_samples(after["sample_count"], after["count"]),
+                _PROFILING_EVIDENCE_LABELS[entry["evidence"]],
+            )
+        )
     table = _table(
         (
             "Function or span",
@@ -339,25 +317,14 @@ def _profiling(current, previous, redactions):
             "Current samples / calls",
             "Sample evidence",
         ),
-        [
-            (
-                name,
-                _duration(before),
-                _duration(after),
-                _duration(change, signed=True),
-                _samples(previous_timings.get(name)),
-                _samples(current_timings.get(name)),
-                _profiling_evidence(previous_timings.get(name), current_timings.get(name), change),
-            )
-            for (name, before, after), change in zip(rows, changes, strict=True)
-        ],
+        rows,
         section="profiling-title",
         empty="Neither bundle contains P95 timing samples.",
     )
     return (
         f'<p class="scope">Compare matching workloads. Fewer than {_P95_TAIL_SAMPLE_COUNT} '
         "samples leave less than one sample in the nominal upper 5%.</p>"
-        + _profiling_order(changes)
+        + _profiling_order([entry["delta_ms"] for entry in entries])
         + table
     )
 

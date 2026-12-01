@@ -1,5 +1,76 @@
 # smonitor Developer Guide — Implementation Plan
 
+## 0.26.0 implementation plan
+
+Make the Sentinel profiling comparison usable from the terminal. Start from
+the comparisons and the MolSysMT pilot in the `0.25.0` development checkpoint.
+
+| Order | Implementation | Done when |
+| --- | --- | --- |
+| 1 | Expose the shared profiling comparison as JSON through `smonitor compare --profiling`. | The JSON and the Sentinel run comparison use the same P95 values, deltas and sample evidence. Missing and redacted data have explicit states. |
+| 2 | Evaluate opt-in performance criteria for a selected workload and reference. | A caller can set the tolerance for a measured span. The result distinguishes within tolerance, outside tolerance and insufficient evidence. |
+| 3 | Exercise the CLI on the saved MolSysMT pilot and repeat the applicable measurements. | A reference, a controlled slowdown and a limited sample case produce the expected outcomes. The scientific output still agrees and the exact candidate passes manual validation. |
+
+Keep collection explicit and retain the local workflow. Record the conditions
+under which the timings can be compared before applying any thresholds.
+[Terminal comparison pilot](#terminal-comparison-pilot)
+
+The first delivery uses the same comparison in JSON and in Sentinel's run
+viewer. Replaying the three saved MolSysMT groups through the CLI identified
+`trajectory.rmsd` as the span with the largest measured increase among the
+four instrumented stages in each group.
+[Profiling comparison command](../docs/content/user/audit-cli.md#compare-saved-profiling-timings)
+
+The second delivery evaluates explicit per-span P95 tolerances against a
+selected reference after matching the profiling workload ID in both captures.
+The command distinguishes a confirmed breach, checks within tolerance, and
+insufficient evidence.
+[Profiling policy command](../docs/content/user/audit-cli.md#check-saved-timings-against-a-policy)
+
+A bounded MolSysMT smoke run used eight structures and eight repetitions
+per measured mode. With a minimum of eight samples and a 0 ms increase
+limit, the reference compared with itself passed and the controlled
+slowdown exceeded the limit. The `trajectory.rmsd` P95 rose from 20.5 to
+57.3 ms and the scientific output hashes agreed. A capture with two samples
+and a `0.25.0` capture without a workload ID both returned insufficient
+evidence. The full pilot and exact-candidate validation remain pending.
+
+### Profiling policy pilot
+
+Use the [manual Ixtlilton procedure](../devtools/README.md#manual-linux-validation-on-ixtlilton)
+for the full pilot and candidate checks. Run from the exact SMonitor checkout
+in `MolI_dev@3.14`, with `molsysmt_checkout` pointing to the selected source
+revision and `runs` to a new directory for the results.
+
+```bash
+export PYTHONPATH="$PWD:$molsysmt_checkout"
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+export RAYON_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+trajectory="$molsysmt_checkout/molsysmt/data/h5msm/traj_pentalanine.h5msm"
+python -B benchmarks/sentinel_molsysmt_policy.py "$trajectory" "$runs"
+```
+
+The pilot starts each capture in a fresh process. It runs the reference,
+an independent repeat, and the controlled slowdown for 24 repetitions
+each over 512 structures. The short capture uses the same workload with
+two repetitions. The pilot verifies matching scientific output hashes for
+the three full captures and keeps the workload and fixture hash in each
+`metrics.json`.
+
+Before measuring, fix the `trajectory.rmsd` tolerance at 30 ms and the sample
+minimum at 20. The previous pilot's slowdown increased the P95 by 53.8 to
+64.4 ms. This limit is for the controlled experiment. The repeat should
+return `0`, the slowdown `1`, and the short capture `3` with
+`insufficient_samples`. The runner keeps `policy.json` and the three CLI JSON
+results for review and exits unsuccessfully if a control misses its expected
+outcome. [Pilot runner](../benchmarks/sentinel_molsysmt_policy.py)
+
+With eight structures and eight repetitions, a 20 ms limit and a minimum of
+eight samples, the independent repeat stayed within tolerance (−0.09 ms).
+The controlled slowdown exceeded it (+40.21 ms), and the short capture
+reported insufficient evidence (two samples). The three full-capture
+scientific output hashes agreed.
+
 ## 0.25.0 implementation plan
 
 Make local Sentinel comparisons show the evidence behind a change and measure

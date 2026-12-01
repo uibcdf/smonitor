@@ -475,7 +475,8 @@ def test_importing_cli_leaves_renderer_unloaded():
             "-c",
             "import sys, smonitor.cli; "
             "assert not {'smonitor.guidance', 'smonitor._bundle_input', "
-            "'smonitor._html_report', 'smonitor._html_history', "
+            "'smonitor._html_report', 'smonitor._html_history', 'smonitor._profiling_comparison', "
+            "'smonitor._profiling_policy', "
             "'smonitor._html_index', 'smonitor._html_server'} & sys.modules.keys()",
         ],
         capture_output=True,

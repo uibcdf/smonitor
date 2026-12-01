@@ -131,6 +131,10 @@ def _sanitize_report(
     drop_context: bool,
     redact_fields: tuple[str, ...],
 ) -> None:
+    for field in redact_fields:
+        if field == "profiling_meta" or field.startswith("profiling_meta."):
+            _redact_path(report, field)
+
     for key in ("blocking_incidents", "actionable_incidents"):
         report[key] = [
             _sanitize_event(

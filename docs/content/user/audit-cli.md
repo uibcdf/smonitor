@@ -46,6 +46,87 @@ smonitor history reports --reference 2026-11-26 --serve
 See [offline HTML reports](bundles-and-export.md#offline-html-reports) for reports
 that include a separate event file.
 
+## Compare saved profiling timings
+
+Use `--profiling` to select the JSON comparison of two rich bundles,
+Sentinel snapshots or received `bundle.json` files.
+
+```bash
+smonitor compare current.json previous.json --profiling
+```
+
+The `smonitor.profiling-comparison@1` result has `status` and `entries`.
+Each entry gives the function or span `name`, `previous` and `current`
+measurements (`p95_ms`, `sample_count`, `count`), and `delta_ms` for a pair of
+P95 values. Unavailable values are `null`. Entries follow the initial sort
+of the Sentinel profiling table, by current P95. [Sentinel comparison](bundles-and-export.md#compare-saved-runs-in-sentinel)
+
+| Result or entry state | Meaning |
+| --- | --- |
+| `available` | At least one saved span has a usable P95. |
+| `no_timings` | Neither input has usable P95 timings. |
+| `redacted` | Source redaction in either input hides the profiling entries. |
+| `unpaired_p95` | One of the two P95 values is unavailable. |
+| `sample_counts_unavailable` | The pair has missing or inconsistent sample counts. |
+| `limited_samples` | At least one P95 uses fewer than 20 samples. |
+| `sample_counts_reported` | Both P95 values have at least 20 reported samples. |
+
+Interpret the deltas for matching workloads. The 20-sample marker describes
+the nominal upper tail of a P95 sample. A successful command reports the
+saved evidence, including unavailable or redacted comparisons.
+
+## Check saved timings against a policy
+
+Use `--profiling-policy` to check saved P95 timings against tolerances for
+one workload. The second bundle is the reference.
+
+```bash
+smonitor compare current.json reference.json --profiling-policy policy.json
+```
+
+For example, `policy.json` can allow a P95 increase of up to 10 ms for
+`trajectory.rmsd` when each run has at least 20 samples for that span.
+
+```json
+{
+  "schema": "smonitor.profiling-policy@1",
+  "workload_id": "pentalanine-512-v1",
+  "checks": [
+    {"name": "trajectory.rmsd", "max_p95_increase_ms": 10, "min_samples": 20}
+  ]
+}
+```
+
+Set the workload ID in a profiling hook before exporting each rich capture.
+Use the same case-sensitive ID in both captures and the policy. Assign it to
+matching inputs, settings and execution conditions. IDs start with a letter
+or number and contain up to 128 ASCII letters, numbers, periods, underscores
+or hyphens.
+
+```python
+import smonitor
+
+smonitor.configure(profiling_hooks=[lambda: {"workload_id": "pentalanine-512-v1"}])
+```
+
+The CLI emits `smonitor.profiling-policy-result@1` with a status and the
+result of each check. Each check gives the P95 difference when available and
+the recorded sample counts. The increase limit must be finite and
+nonnegative. Both sample counts must meet the positive integer minimum.
+
+| Exit code | Status | Meaning |
+| --- | --- | --- |
+| `0` | `within_tolerance` | Every check meets the agreed limit. |
+| `1` | `outside_tolerance` | At least one check exceeds its limit, even if another check lacks evidence. |
+| `2` | | A bundle or policy is invalid or unreadable. The CLI reports a diagnostic on stderr. |
+| `3` | `insufficient_evidence` | The workload could not be matched or a check lacks usable P95 values or enough samples. |
+
+Use `--redact profiling_meta.workload_id` when exporting a bundle to hide the
+ID. Shared Sentinel snapshots omit profiling metadata and remain usable
+with `--profiling`. Missing, mismatched or redacted workload IDs produce exit
+`3` without evaluating individual checks. Source redaction also prevents
+evaluation.
+
 ## Query diagnostic guidance as JSON
 
 Use the same [local rules as Sentinel](bundles-and-export.md#add-diagnostic-guidance-to-a-report)

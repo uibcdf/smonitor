@@ -54,6 +54,19 @@ def _mapping(value):
     return value if isinstance(value, dict) else {}
 
 
+def _count(value):
+    return value if type(value) is int and value >= 0 else None
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError
+        result[key] = value
+    return result
+
+
 def _summary_rows(value):
     if isinstance(value, list):
         yield from (row for row in value if isinstance(row, dict))

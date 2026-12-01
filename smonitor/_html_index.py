@@ -13,9 +13,7 @@ from ._diagnostics import BundleRenderError
 from ._html_history import (
     _PROFILING_NAMES_HIDDEN,
     _comparison_page,
-    _hide_profiling_names,
-    _p95,
-    _samples,
+    _format_samples,
 )
 from ._html_report import (
     _count,
@@ -29,6 +27,7 @@ from ._html_report import (
     _timestamp_order,
     _write_document,
 )
+from ._profiling_comparison import _hide_profiling_names, _p95, _sample_counts
 from .bundle import _SENTINEL_SNAPSHOT_SCHEMA
 from .guidance import _load_guidance
 
@@ -337,7 +336,7 @@ def _history_nav(additional_link=""):
 def _timing_data(timings):
     entries = {}
     for name, timing in timings.items():
-        p95, samples = _p95(timing), _samples(timing)
+        p95, samples = _p95(timing), _format_samples(*_sample_counts(timing))
         if name and name != "***" and (p95 is not None or samples is not None):
             entries[name] = (p95, samples)
     return entries

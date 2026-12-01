@@ -18,6 +18,10 @@ def measure(trajectory, destination, mode, structures, repetitions):
     import smonitor
     from smonitor.profiling import span
 
+    with trajectory.open("rb") as stream:
+        trajectory_sha = file_digest(stream, "sha256").hexdigest()
+    workload_id = f"pentalanine.v1.{structures}.{trajectory_sha}"
+
     def analyze(slowdown=False):
         with span("trajectory.load"):
             system = msm.convert(
@@ -50,7 +54,12 @@ def measure(trajectory, destination, mode, structures, repetitions):
         )
 
     manager = smonitor.configure(
-        profile="qa", handlers=[], profiling=False, event_buffer_size=0, profiling_buffer_size=0
+        profile="qa",
+        handlers=[],
+        profiling=False,
+        event_buffer_size=0,
+        profiling_buffer_size=0,
+        profiling_hooks=[lambda: {"workload_id": workload_id}],
     )
     analyze()
     capturing = mode != "off"
@@ -97,13 +106,12 @@ def measure(trajectory, destination, mode, structures, repetitions):
         bundle["events"] or report["events_by_code"].get(diagnostic_code, 0) < 1
     ):
         raise RuntimeError("The limited export lost the retained diagnostic count")
-    with trajectory.open("rb") as stream:
-        trajectory_sha = file_digest(stream, "sha256").hexdigest()
     return {
         "mode": mode,
         "structures": structures,
         "repetitions": repetitions,
         "trajectory_sha256": trajectory_sha,
+        "workload_id": workload_id,
         "scientific_output_sha256": results.hexdigest(),
         "workload_wall_ms": wall_ms,
         "workload_cpu_ms": cpu_ms,
