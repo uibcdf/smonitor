@@ -103,6 +103,27 @@ def test_cli_export_forwards_options(monkeypatch, capsys, tmp_path: Path):
     assert calls["kwargs"]["force"] is True
 
 
+def test_cli_atomic_export_requires_a_file_and_replaces_only_with_force(
+    tmp_path, monkeypatch, capsys
+):
+    def export(path, *options):
+        monkeypatch.setattr(
+            sys, "argv", ["smonitor", "export", "--out", str(path), "--atomic", *options]
+        )
+        return cli.main()
+
+    assert export(tmp_path / "directory") == 2
+    assert "SMONITOR-BUNDLE-ATOMIC-INPUT" in capsys.readouterr().err
+    path = tmp_path / "bundle.json"
+    assert export(path) == 0
+    before = path.read_bytes()
+    assert export(path) == 2
+    assert "SMONITOR-BUNDLE-ATOMIC-WRITE" in capsys.readouterr().err
+    assert path.read_bytes() == before
+    assert export(path, "--force") == 0
+    assert isinstance(json.loads(path.read_bytes())["report"], dict)
+
+
 def test_cli_compare_subcommand_json(monkeypatch, capsys):
     monkeypatch.setattr(
         sys,

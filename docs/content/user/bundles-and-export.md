@@ -196,10 +196,24 @@ when the index refreshes.
 
 While the bundles stay the same, an index refresh only checks file metadata.
 When a bundle changes, the live index reloads that file and reuses validated
-summaries for the other runs. To update a run in place from an instrumented
-workflow, export a single-file bundle to a temporary path on the same filesystem
-and atomically replace that run's `bundle.json`. Export at useful workflow
-checkpoints and on completion.
+summaries for the other runs. To update a run from an instrumented workflow,
+export a complete `bundle.json` at each checkpoint.
+
+```python
+smonitor.export_bundle("reports/analysis/bundle.json", atomic=True, force=True,
+                       include_events=False)
+```
+
+The CLI equivalent is `smonitor export --out reports/analysis/bundle.json --atomic --force`.
+It exports evidence from the CLI process. Use the Python call inside the
+instrumented process to export its evidence.
+
+Atomic export writes a private file in the destination directory and publishes
+it only after the write completes. Readers see the previous or next complete
+file. `force=True` permits replacement. Creating the file without `force`
+requires hard-link support and preserves any competing publisher's file.
+Use a single-file bundle for this mode. Export at useful workflow checkpoints
+and on completion.
 For progress snapshots, `export_bundle(..., include_events=False)` keeps the
 diagnostic and profiling summaries. The final export can include a bounded
 set of event rows through `max_events`.
@@ -223,7 +237,8 @@ The `smonitor.sentinel-snapshot@1` format contains the export time and
 aggregate warning, error, and retained-event totals. Each `--allow-code` adds
 the retained count for a selected code when the source provides counts. Each
 `--allow-timing` selects P95 and the available sample and call counts. The
-projection observes source code and source-name redactions. Review which
+projection keeps timing summaries with complete series coverage and observes
+source code and source-name redactions. Review which
 diagnostic and timing identifiers are appropriate for the intended team.
 
 `--include-environment` adds the recorded SMonitor base version with a

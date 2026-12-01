@@ -70,6 +70,7 @@ of the Sentinel profiling table, by current P95. [Sentinel comparison](bundles-a
 | `sample_counts_unavailable` | The pair has missing or inconsistent sample counts. |
 | `limited_samples` | At least one P95 uses fewer than 20 samples. |
 | `sample_counts_reported` | Both P95 values have at least 20 reported samples. |
+| `profiling_series_limited` | A capture omitted timing records and the requested series could not be verified as complete. |
 
 Interpret the deltas for matching workloads. The 20-sample marker describes
 the nominal upper tail of a P95 sample. A successful command reports the
@@ -126,6 +127,12 @@ ID. Shared Sentinel snapshots omit profiling metadata and remain usable
 with `--profiling`. Missing, mismatched or redacted workload IDs produce exit
 `3` without evaluating individual checks. Source redaction also prevents
 evaluation.
+
+When a capture reaches its profiling series limit, comparisons report
+`omitted_timing_records` when available. A missing or later-admitted series
+affected by this limit yields `profiling_series_limited` and insufficient
+evidence. A continuously retained series can still satisfy its own check.
+See [profiling series limits](profiling-in-your-library.md#limit-distinct-timing-series).
 
 Use the same policy in [the Sentinel comparison and saved-run history](bundles-and-export.md#compare-saved-runs-in-sentinel)
 with `render --previous` or `history --reference`.

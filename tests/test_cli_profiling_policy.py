@@ -154,6 +154,52 @@ def test_profiling_policy_rejects_invalid_rules(tmp_path, monkeypatch, capsys, p
     assert "/private/asset" not in captured.err
 
 
+@pytest.mark.parametrize("resumed", [False, True])
+def test_policy_does_not_treat_series_limited_evidence_as_a_tolerance_result(
+    tmp_path, monkeypatch, capsys, resumed
+):
+    reference = _capture(
+        tmp_path / "reference.json",
+        {
+            "trajectory.rmsd": _timing(10.0),
+            "trajectory.contacts": _timing(10.0),
+        },
+    )
+    timings = {"trajectory.rmsd": _timing(10.0)}
+    if resumed:
+        timings["trajectory.contacts"] = {**_timing(99.0), "series_limited": True}
+    current = _capture(tmp_path / "current.json", timings)
+    data = json.loads(current.read_bytes())
+    data["report"]["profiling_omitted_records"] = 2
+    current.write_text(json.dumps(data), encoding="utf-8")
+    policy = tmp_path / "policy.json"
+    policy.write_text(
+        json.dumps(_policy([_check(), _check("trajectory.contacts")])), encoding="utf-8"
+    )
+
+    assert _evaluate(monkeypatch, current, reference, policy) == 3
+    stable, limited = json.loads(capsys.readouterr().out)["checks"]
+    assert stable["status"] == "within_tolerance"
+    assert limited["reason"] == "profiling_series_limited"
+
+    output = tmp_path / "output.html"
+    args = [
+        "render",
+        current,
+        "--previous",
+        reference,
+        "--profiling-policy",
+        policy,
+        "--out",
+        output,
+    ]
+    monkeypatch.setattr(sys, "argv", ["smonitor", *map(str, args)])
+    assert cli.main() == 0
+    html = output.read_text(encoding="utf-8")
+    assert "Omitted timing records" in html
+    assert "Profiling series limit affected the evidence" in html
+
+
 def test_profiling_policy_reports_invalid_bundle_separately(tmp_path, monkeypatch, capsys):
     invalid = tmp_path / "private-name.json"
     invalid.write_text("[]", encoding="utf-8")

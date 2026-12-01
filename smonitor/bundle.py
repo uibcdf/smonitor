@@ -13,7 +13,7 @@ from typing import Any, Dict, Iterable, Optional
 
 import smonitor
 from smonitor._diagnostics import CODES as INTERNAL_CODES
-from smonitor._diagnostics import BundleComparisonError
+from smonitor._diagnostics import AtomicBundleError, BundleComparisonError
 from smonitor.config import load_project_config
 from smonitor.core.manager import get_manager
 
@@ -586,6 +586,26 @@ def export_identity_bundle(
     return path
 
 
+def _write_atomic(path: Path, payload: bytes, *, force: bool) -> None:
+    from os import fsync
+    from tempfile import NamedTemporaryFile
+
+    temporary = None
+    try:
+        with NamedTemporaryFile(dir=path.parent, prefix=".incoming-", delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(payload)
+            stream.flush()
+            fsync(stream.fileno())
+        if force:
+            temporary.replace(path)
+        else:
+            path.hardlink_to(temporary)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def write_bundle(
     path: Path,
     *,
@@ -598,8 +618,12 @@ def write_bundle(
     redact_fields: Optional[Iterable[str]] = None,
     force: bool = False,
     append_events: bool = False,
+    atomic: bool = False,
 ) -> Path:
     path = Path(path)
+    single_file = path.suffix in {".json", ".jsonl"}
+    if atomic and (not single_file or append_events):
+        raise AtomicBundleError("SMONITOR-BUNDLE-ATOMIC-INPUT")
     if path.exists() and not force:
         raise FileExistsError(f"{path} already exists")
     bundle = collect_bundle(
@@ -611,11 +635,13 @@ def write_bundle(
         drop_context=drop_context,
         redact_fields=redact_fields,
     )
-    if path.suffix in {".json", ".jsonl"}:
+    if single_file:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps(bundle, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
-        )
+        payload = json.dumps(bundle, ensure_ascii=False, indent=2, default=str)
+        if atomic:
+            _write_atomic(path, payload.encode("utf-8"), force=force)
+        else:
+            path.write_text(payload, encoding="utf-8")
         return path
 
     path.mkdir(parents=True, exist_ok=True)
@@ -646,6 +672,7 @@ def export_bundle(
     force: bool = False,
     append_events: bool = False,
     config_base: Optional[Path] = None,
+    atomic: bool = False,
 ) -> Path:
     project_config = load_project_config(config_base or Path.cwd())
     return write_bundle(
@@ -659,4 +686,5 @@ def export_bundle(
         redact_fields=redact_fields,
         force=force,
         append_events=append_events,
+        atomic=atomic,
     )

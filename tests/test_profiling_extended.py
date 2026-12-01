@@ -150,6 +150,51 @@ def test_manager_config_path_applies_the_timeline_limit(tmp_path):
     assert [entry["duration_ms"] for entry in smonitor.report()["timeline"]] == [2.0]
 
 
+def test_profiling_series_limit_applies_immediately_and_preserves_coverage():
+    manager = smonitor.configure(handlers=[], profiling_max_series=2)
+    manager.record_timing("kept", 1)
+    manager.record_timing("removed", 2)
+    manager.record_timing("removed", 3)
+    manager.record_timing("new", 4)
+    manager.record_timing("new", 5)
+    manager.record_timing("kept", 6)
+    report = manager.report()
+    assert list(report["timings"]) == ["kept", "removed"]
+    assert report["timings"]["kept"]["count"] == 2
+    assert report["profiling_omitted_records"] == 2
+    assert [entry["key"] for entry in report["timeline"]] == ["kept", "removed", "removed", "kept"]
+
+    smonitor.configure(profiling_max_series=1)
+    report = manager.report()
+    assert list(report["timings"]) == ["kept"]
+    assert report["profiling_omitted_records"] == 4
+    assert [entry["key"] for entry in report["timeline"]] == ["kept", "kept"]
+
+    smonitor.configure(profiling_max_series=0)
+    manager.record_timing("removed", 7)
+    report = manager.report()
+    assert "series_limited" not in report["timings"]["kept"]
+    assert report["timings"]["removed"]["series_limited"] is True
+    assert report["profiling_omitted_records"] == 4
+
+
+def test_profiling_series_limit_config_and_environment(tmp_path, monkeypatch):
+    from smonitor.config import validate_project_config
+
+    bad = {"SMONITOR": {"profiling_max_series": True}}
+    assert "nonnegative integer" in validate_project_config(bad)[0]
+    with pytest.raises(ValueError, match="nonnegative integer"):
+        smonitor.configure(profiling_max_series=-1)
+
+    config = tmp_path / "_smonitor.py"
+    config.write_text('SMONITOR = {"profiling_max_series": 3}\n', encoding="utf-8")
+    manager = smonitor.configure(config_path=tmp_path)
+    assert manager.config.profiling_max_series == 3
+    monkeypatch.setenv("SMONITOR_PROFILING_MAX_SERIES", "2")
+    manager = smonitor.configure(config_path=tmp_path)
+    assert manager.config.profiling_max_series == 2
+
+
 def test_timing_percentiles_use_recent_samples_and_totals_cover_the_session():
     manager = smonitor.configure(handlers=[], profiling_buffer_size=0)
     manager.record_timing("pkg.work", 9000.0)

@@ -18,10 +18,14 @@ def _parse_args() -> argparse.Namespace:
     export_parser.add_argument("--max-events", type=int, default=None)
     export_parser.add_argument("--since", default=None, help="ISO timestamp (filter events)")
     export_parser.add_argument("--no-events", action="store_true")
-    export_parser.add_argument(
+    publication_mode = export_parser.add_mutually_exclusive_group()
+    publication_mode.add_argument(
         "--append-events",
         action="store_true",
         help="Append to events.jsonl",
+    )
+    publication_mode.add_argument(
+        "--atomic", action="store_true", help="Publish a single bundle file atomically"
     )
     export_parser.add_argument("--drop-extra", action="store_true")
     export_parser.add_argument("--drop-context", action="store_true")
@@ -424,21 +428,34 @@ def main() -> int:
                 print(f"- {err}")
             return 2
     if exporting:
+        from smonitor._diagnostics import AtomicBundleError
+
         smonitor._configure_from_project_config(
             cfg, profile=args.profile, level=args.level, handlers=[]
         )
-        out_path = write_bundle(
-            Path(args.out),
-            project_config=cfg,
-            include_events=not args.no_events,
-            max_events=args.max_events,
-            since=args.since,
-            drop_extra=args.drop_extra,
-            drop_context=args.drop_context,
-            redact_fields=args.redact,
-            force=args.force,
-            append_events=args.append_events,
-        )
+        try:
+            out_path = write_bundle(
+                Path(args.out),
+                project_config=cfg,
+                include_events=not args.no_events,
+                max_events=args.max_events,
+                since=args.since,
+                drop_extra=args.drop_extra,
+                drop_context=args.drop_context,
+                redact_fields=args.redact,
+                force=args.force,
+                append_events=args.append_events,
+                atomic=args.atomic,
+            )
+        except AtomicBundleError as error:
+            print(f"[{error.code}] {error}", file=sys.stderr)
+            return 2
+        except OSError:
+            if not args.atomic:
+                raise
+            error = AtomicBundleError("SMONITOR-BUNDLE-ATOMIC-WRITE")
+            print(f"[{error.code}] {error}", file=sys.stderr)
+            return 2
         print(str(out_path))
         return 0
     if args.validate_config:

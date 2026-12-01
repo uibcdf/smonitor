@@ -93,6 +93,7 @@ def load_env_config() -> Dict[str, Any]:
             return None
         return out
 
+    max_series = _get_int("SMONITOR_PROFILING_MAX_SERIES")
     return {
         "profile": os.getenv("SMONITOR_PROFILE"),
         "level": os.getenv("SMONITOR_LEVEL"),
@@ -108,6 +109,7 @@ def load_env_config() -> Dict[str, Any]:
         "strict_config": _get_bool("SMONITOR_STRICT_CONFIG"),
         "enabled": _get_bool("SMONITOR_ENABLED"),
         "profiling_buffer_size": _get_int("SMONITOR_PROFILING_BUFFER"),
+        "profiling_max_series": max_series if max_series is not None and max_series >= 0 else None,
         "profiling_sample_rate": _get_unit_float("SMONITOR_PROFILING_SAMPLE"),
         "event_buffer_size": _get_int("SMONITOR_EVENT_BUFFER"),
         "handler_error_threshold": _get_int("SMONITOR_HANDLER_ERROR_THRESHOLD"),
@@ -172,6 +174,11 @@ def validate_config(project_cfg: Optional[Dict[str, Any]]) -> list[str]:
         for key in cfg:
             if key not in ALLOWED_SMONITOR_KEYS:
                 errors.append(f"Unknown {prefix} key: {key}")
+        if "profiling_max_series" in cfg:
+            value = cfg["profiling_max_series"]
+            if type(value) is not int or value < 0:
+                entry = INTERNAL_CODES["SMONITOR-CONFIG-PROFILING-SERIES-INVALID"]
+                errors.append(f"{prefix}: {entry['message']}")
         bool_keys = {
             "capture_warnings",
             "capture_logging",

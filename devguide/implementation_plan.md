@@ -1,5 +1,71 @@
 # smonitor Developer Guide — Implementation Plan
 
+## 0.27.0 implementation plan
+
+Keep Sentinel useful during longer development sessions in MolSysSuite.
+Build on the profiling policy and local history in the `0.26.0` checkpoint.
+
+| Objective | Done when |
+| --- | --- |
+| Bound the cost of profiling distinct names. | A caller can opt into a cap. Retained series keep their measurements, and CLI and HTML report evidence affected by omitted samples. Measure capture CPU, export cost and retained series in a real MolSysMT workflow. |
+| Publish complete history checkpoints. | Python and CLI exports can publish a single bundle atomically. Concurrent readers see a complete generation, a failed write preserves it, and replacing it requires an explicit overwrite. |
+| Make a real audit reproducible by maintainers. | One command runs and checks a representative MolSysSuite workflow, preserves separate scientific, diagnostic and profiling results, and produces a Sentinel history. Validate the documented flow with maintainers during adoption. |
+
+### MolSysMT session audit
+
+Use the [session audit](../benchmarks/sentinel_molsysmt_session.py) in
+`MolI_dev@3.14`. Set `trajectory` to the MolSysMT
+`molsysmt/data/h5msm/traj_pentalanine.h5msm` file and `audit` to a new
+output directory. Run with one CPU and one native thread per library.
+
+```bash
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+export RAYON_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+python -B benchmarks/sentinel_molsysmt_session.py "$trajectory" "$audit"
+```
+
+Open `sentinel/index.html` in the resulting directory. The audit saves a
+scientific SHA-256 in `scientific.json`, the diagnostic comparison in
+`diagnostics.json`, and the per-span policy results in `profiling.json`.
+The `runs` directory retains the metrics and final bundle for each case.
+To watch the same directory on loopback once the reference exists, use
+`smonitor history "$audit/runs" --reference reference --profiling-policy "$audit/policy.json" --serve`
+after the audit. An instrumented process can then update its run with
+atomic checkpoints. [Checkpoint usage](../docs/content/user/bundles-and-export.md#watch-saved-runs-locally)
+
+The controlled session uses a distinct profiling name per analysis to reach
+the cap and raises a known invalid-cutoff diagnostic after verifying the
+scientific results. The short pilot ran 24 analyses of 32 structures in
+each case. All three scientific hashes agreed. The capped case published
+three intermediate checkpoints, retained 48 series and omitted 16 timing
+records. The stable RMSD comparison stayed within tolerance and the last
+batch returned insufficient evidence because of the limit. The retained
+count for `MSM-ERR-ARG-001` changed from zero to one.
+During a loopback run, Sentinel served 208 successful index requests and
+the reader observed only complete bundles at 6, 12, 18 and 24 analyses.
+
+In this one set of serial captures, CPU time per analysis was 173.40 ms
+with capture off, 181.19 ms with unrestricted capture, and 180.19 ms in the
+capped case. The reported workload CPU excludes the checkpoint writes.
+Each intermediate checkpoint used a mean of 4.97 ms of CPU in that case.
+
+A second run used 64 analyses of the same 32 structures, with checkpoints
+after 16, 32 and 48 analyses. The scientific hashes and policy outcomes
+again agreed with the expected controls. The capped capture retained 48
+series and omitted 56 records, versus 104 series in the unrestricted
+capture. The three measured CPU times per analysis were 185.40 ms off,
+186.46 ms unrestricted and 189.02 ms capped, excluding direct checkpoint
+write time. These are observations from individual sessions.
+
+In a separate control, fresh processes recorded 64 timings for each of
+4,096 distinct names with the timeline disabled. Capping the series at
+128 reduced the median CPU for a summary export from 26.59 to 1.69 ms over
+five writes. The capture peak RSS increase was 2.66 MiB without the cap
+and below the measurement resolution with the cap. The capped report
+counted the 253,952 omitted records.
+
+The exact-candidate suite and independent maintainer adoption remain pending.
+
 ## 0.26.0 implementation plan
 
 Use the same profiling policy from the terminal and Sentinel. Start from the

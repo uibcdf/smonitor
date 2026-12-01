@@ -28,7 +28,12 @@ from ._html_report import (
     _timestamp_order,
     _write_document,
 )
-from ._profiling_comparison import _hide_profiling_names, _p95, _sample_counts
+from ._profiling_comparison import (
+    _hide_profiling_names,
+    _omitted_timing_records,
+    _p95,
+    _sample_counts,
+)
 from ._profiling_policy import _evaluate_policy, _load_policy, _policy_report
 from .bundle import _SENTINEL_SNAPSHOT_SCHEMA
 from .guidance import _load_guidance
@@ -381,6 +386,8 @@ def _summarize_run(report, exported_at, code_counts, shared, provenance, *, prof
         ("Retained events", _count(report.get("events_buffered"))),
         ("Profiling", profiling),
     )
+    if omitted := _omitted_timing_records(report):
+        facts += (("Omitted timing records", omitted),)
     metadata = dict(provenance)
     environment = " · ".join(
         metadata[label] for label in ("Python", "Platform") if label in metadata

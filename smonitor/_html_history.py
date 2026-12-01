@@ -28,6 +28,7 @@ _PROFILING_EVIDENCE_LABELS = {
     "sample_counts_unavailable": "Sample counts unavailable",
     "limited_samples": f"Fewer than {_P95_TAIL_SAMPLE_COUNT} samples",
     "sample_counts_reported": f"At least {_P95_TAIL_SAMPLE_COUNT} samples per run",
+    "profiling_series_limited": "Profiling series limit affected the evidence",
 }
 _POLICY_STATUS_LABELS = {
     "within_tolerance": "Within tolerance",
@@ -43,6 +44,7 @@ _POLICY_REASON_LABELS = {
     "unpaired_p95": _PROFILING_EVIDENCE_LABELS["unpaired_p95"],
     "sample_counts_unavailable": _PROFILING_EVIDENCE_LABELS["sample_counts_unavailable"],
     "insufficient_samples": "Below the minimum sample count",
+    "profiling_series_limited": _PROFILING_EVIDENCE_LABELS["profiling_series_limited"],
 }
 
 _HISTORY_STYLE = """

@@ -79,6 +79,27 @@ def _receive(monkeypatch, source, directory, *, run="analysis", revision=1):
     )
 
 
+def test_prepare_share_omits_timings_that_resumed_after_the_series_limit(tmp_path, monkeypatch):
+    source = _rich_bundle(tmp_path / "rich.json")
+    data = json.loads(source.read_bytes())
+    data["report"]["timings"]["trajectory.fit"]["series_limited"] = True
+    source.write_text(json.dumps(data), encoding="utf-8")
+    snapshot = tmp_path / "snapshot.json"
+    assert (
+        _command(
+            monkeypatch,
+            "prepare-share",
+            source,
+            "--out",
+            snapshot,
+            "--allow-timing",
+            "trajectory.fit",
+        )
+        == 0
+    )
+    assert "timings" not in json.loads(snapshot.read_bytes())["report"]
+
+
 def test_prepare_share_contains_only_explicit_snapshot_fields(tmp_path, monkeypatch):
     source = _rich_bundle(tmp_path / "rich.json")
     baseline = tmp_path / "default.json"

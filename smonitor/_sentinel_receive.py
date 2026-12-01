@@ -8,13 +8,12 @@ import re
 from contextlib import contextmanager
 from errno import EACCES, EAGAIN, EDEADLK
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from time import time_ns
 
 from ._bundle_input import _unique_object
 from ._diagnostics import BundleRenderError
 from ._sentinel_snapshot import _bounded_count, _valid_snapshot
-from .bundle import _SENTINEL_RECEIPT_SCHEMA
+from .bundle import _SENTINEL_RECEIPT_SCHEMA, _write_atomic
 
 _MAX_SNAPSHOT_BYTES = 64 * 1024
 _MAX_RECEIPT_BYTES = _MAX_SNAPSHOT_BYTES + 512
@@ -99,19 +98,7 @@ def _run_lock(path):
 
 def _write_receipt(destination, receipt):
     payload = json.dumps(receipt, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    temporary = None
-    try:
-        with NamedTemporaryFile(
-            dir=destination.parent, prefix=".incoming-", delete=False
-        ) as stream:
-            temporary = Path(stream.name)
-            stream.write(payload.encode("ascii") + b"\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        temporary.replace(destination)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    _write_atomic(destination, payload.encode("ascii") + b"\n", force=True)
 
 
 def _stored_receipt(path, run):

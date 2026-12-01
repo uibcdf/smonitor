@@ -108,6 +108,8 @@ def _shared_report(bundle, codes, timing_names, policy):
         available_timings = _mapping(report.get("timings"))
         for name in timing_names:
             detail = _mapping(available_timings.get(name))
+            if detail.get("series_limited") is True:
+                continue
             p95 = _p95(detail)
             if p95 is not None:
                 timings[name] = {"p95_ms": p95}

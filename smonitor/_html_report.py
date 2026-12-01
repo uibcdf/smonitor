@@ -297,6 +297,8 @@ def _run_sections(run, prefix=""):
 <p>Counts cover the selected codes in the retained events.</p>{table}</section>"""
 
     metrics += (("Exported rows", len(run.events)),)
+    if omitted := _count(run.report.get("profiling_omitted_records")):
+        metrics += (("Omitted timing records", omitted),)
     incidents_id = prefix + "incidents"
     timeline_id = prefix + "timeline"
     incidents = _table(

@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 import smonitor
 from smonitor.bundle import (
     collect_bundle,
@@ -89,6 +91,78 @@ def test_write_bundle_existing_json_and_dir_require_force(tmp_path: Path):
         pass
     else:
         raise AssertionError("Expected FileExistsError for existing directory")
+
+
+def test_atomic_bundle_failed_staging_preserves_previous_checkpoint(tmp_path, monkeypatch):
+    import os
+
+    path = write_bundle(tmp_path / "bundle.json", atomic=True)
+    previous = path.read_bytes()
+
+    def fail_sync(_):
+        raise OSError("injected write failure")
+
+    monkeypatch.setattr(os, "fsync", fail_sync)
+    with pytest.raises(OSError, match="injected write failure"):
+        write_bundle(path, atomic=True, force=True)
+    assert path.read_bytes() == previous
+    assert not list(tmp_path.glob(".incoming-*"))
+
+
+def test_atomic_bundle_without_force_keeps_a_concurrent_publish(tmp_path, monkeypatch):
+    link = Path.hardlink_to
+
+    def concurrent_link(destination, staged):
+        destination.write_text('{"winner": true}', encoding="utf-8")
+        link(destination, staged)
+
+    monkeypatch.setattr(Path, "hardlink_to", concurrent_link)
+    path = tmp_path / "bundle.json"
+    with pytest.raises(FileExistsError):
+        write_bundle(path, atomic=True)
+    assert json.loads(path.read_bytes()) == {"winner": True}
+    assert not list(tmp_path.glob(".incoming-*"))
+
+
+def test_atomic_checkpoints_are_complete_under_concurrent_reads(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from time import sleep
+
+    checkpoint = 0
+    smonitor.configure(handlers=[], profiling_hooks=[lambda: {"checkpoint": checkpoint}])
+    path = smonitor.export_bundle(tmp_path / "bundle.json", atomic=True)
+    ready = Event()
+    done = Event()
+
+    def read():
+        history = []
+        while not done.is_set():
+            value = json.loads(path.read_bytes())["report"]["profiling_meta"]["checkpoint"]
+            history.append(value)
+            ready.set()
+        return history
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        reader = pool.submit(read)
+        try:
+            assert ready.wait(timeout=3)
+            for checkpoint in range(1, 17):
+                for attempt in range(20):
+                    try:
+                        smonitor.export_bundle(path, atomic=True, force=True)
+                        break
+                    except PermissionError as error:
+                        # Windows may refuse to replace an open file until the reader closes it.
+                        if getattr(error, "winerror", None) not in (5, 32) or attempt == 19:
+                            raise
+                        sleep(0.005)
+        finally:
+            done.set()
+        history = reader.result(timeout=3)
+    assert history == sorted(history) and history[0] == 0
+    assert json.loads(path.read_bytes())["report"]["profiling_meta"]["checkpoint"] == 16
+    assert not list(tmp_path.glob(".incoming-*"))
 
 
 def test_export_bundle_with_drop_flags_and_redaction(tmp_path: Path):

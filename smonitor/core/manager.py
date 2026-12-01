@@ -238,8 +238,11 @@ class ManagerConfig:
     warning_coalesce_window_s: float = 0.0
     duplicate_policy: str = "off"
     duplicate_every_n: int = 0
+    profiling_max_series: int = 0
 
     def __post_init__(self) -> None:
+        if type(self.profiling_max_series) is not int or self.profiling_max_series < 0:
+            raise ValueError(INTERNAL_CODES["SMONITOR-CONFIG-PROFILING-SERIES-INVALID"]["message"])
         if self.profiling_hooks is not None:
             object.__setattr__(self, "profiling_hooks", tuple(self.profiling_hooks))
         object.__setattr__(self, "silence", tuple(self.silence))
@@ -255,6 +258,7 @@ class _TimingSeries:
     samples: array
     max_ms: float
     count: int = 1
+    series_limited: bool = False
 
     def append(self, duration_ms: float) -> None:
         if self.count < _TIMING_SAMPLE_LIMIT:
@@ -287,6 +291,7 @@ class Manager:
         self._handler_errors: Dict[str, int] = {}
         self._profiling_lock = threading.RLock()
         self._timings: Dict[str, _TimingSeries] = {}
+        self._profiling_omitted_records = 0
         self._timeline: deque[Dict[str, Any]] = deque()
         self._event_buffer_lock = threading.RLock()
         self._event_buffer: deque[Dict[str, Any]] = deque(maxlen=0)
@@ -320,6 +325,7 @@ class Manager:
             args_summary=config_block.get("args_summary"),
             profiling=config_block.get("profiling"),
             profiling_buffer_size=config_block.get("profiling_buffer_size"),
+            profiling_max_series=config_block.get("profiling_max_series"),
             strict_signals=config_block.get("strict_signals"),
             strict_schema=config_block.get("strict_schema"),
             enabled=config_block.get("enabled"),
@@ -379,6 +385,7 @@ class Manager:
         strict_schema: Optional[bool] = None,
         enabled: Optional[bool] = None,
         profiling_buffer_size: Optional[int] = None,
+        profiling_max_series: Optional[int] = None,
         profiling_hooks: Optional[List[Any]] = None,
         profiling_sample_rate: Optional[float] = None,
         event_buffer_size: Optional[int] = None,
@@ -420,6 +427,7 @@ class Manager:
                 ("strict_schema", strict_schema),
                 ("enabled", bool(enabled) if enabled is not None else None),
                 ("profiling_buffer_size", profiling_buffer_size),
+                ("profiling_max_series", profiling_max_series),
                 ("profiling_hooks", profiling_hooks),
                 ("profiling_sample_rate", profiling_sample_rate),
                 ("event_buffer_size", event_buffer_size),
@@ -444,6 +452,13 @@ class Manager:
                     else:
                         while len(self._timeline) > profiling_buffer_size:
                             self._timeline.popleft()
+                if profiling_max_series and len(self._timings) > profiling_max_series:
+                    for _ in range(len(self._timings) - profiling_max_series):
+                        _, removed = self._timings.popitem()
+                        self._profiling_omitted_records += removed.count
+                    self._timeline = deque(
+                        entry for entry in self._timeline if entry["key"] in self._timings
+                    )
                 self._config = config
         with self._catalog_lock:
             if codes is not None:
@@ -566,7 +581,15 @@ class Manager:
         with self._profiling_lock:
             series = self._timings.get(key)
             if series is None:
-                self._timings[key] = _TimingSeries(array("d", [duration_ms]), duration_ms)
+                limit = self._config.profiling_max_series
+                if limit and len(self._timings) >= limit:
+                    self._profiling_omitted_records += 1
+                    return
+                self._timings[key] = _TimingSeries(
+                    array("d", [duration_ms]),
+                    duration_ms,
+                    series_limited=self._profiling_omitted_records > 0,
+                )
             else:
                 series.append(duration_ms)
             size = self._config.profiling_buffer_size
@@ -1307,7 +1330,10 @@ class Manager:
                     "p95_ms": p95,
                     "max_ms": series.max_ms,
                 }
+                if series.series_limited:
+                    timings_summary[key]["series_limited"] = True
             timeline = list(self._timeline)
+            profiling_omitted_records = self._profiling_omitted_records
         # Aggregate by module prefix
         timings_by_module: Dict[str, Dict[str, float]] = {}
         for key, summary in timings_summary.items():
@@ -1459,6 +1485,11 @@ class Manager:
                 name for name, count in self._handler_errors.items() if count > 0
             ],
             "timings": timings_summary,
+            **(
+                {"profiling_omitted_records": profiling_omitted_records}
+                if profiling_omitted_records
+                else {}
+            ),
             "timings_by_module": timings_by_module,
             "timings_by_tag": timings_by_tag,
             "timeline": _serialize_timeline(timeline),

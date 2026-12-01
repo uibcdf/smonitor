@@ -69,6 +69,29 @@ size trims the timeline immediately. Setting it to zero clears the timeline.
 Both export formats read the retained entries directly. Profiling hooks run when
 building a full report.
 
+### Limit distinct timing series
+
+Use fixed names for functions and measured blocks. To protect a long session
+that may encounter many distinct names, set `profiling_max_series`.
+
+```python
+smonitor.configure(profiling=True, profiling_max_series=128)
+```
+
+Set the same option in `_smonitor.py` or use `SMONITOR_PROFILING_MAX_SERIES`.
+Zero is the default and allows any number of distinct names. A positive
+limit keeps the first admitted series, and existing names continue receiving
+samples. New names beyond the limit add only to the count of omitted timing
+records. The timeline still has its own independent size limit.
+
+Lowering the limit immediately removes excess series in reverse admission
+order and removes their timeline records. `profiling_omitted_records` counts
+timing records rejected on admission or removed with an evicted series.
+After an omission, a newly admitted series may have missed earlier records.
+Its summary carries `series_limited` and performance policies treat that
+series as insufficient evidence. Set the limit before starting the work when
+planning a complete capture of named spans.
+
 ## 5. Optional hardware hooks (GPU/accelerators)
 
 You can attach `profiling_hooks` (list of callables) that return dictionaries

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from sys import float_info
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from ._bundle_input import _count, _load_inputs, _mapping, _Redactions
 from ._diagnostics import BundleComparisonError, BundleRenderError, ProfilingComparisonError
@@ -16,6 +16,7 @@ class _TimingObservation(TypedDict):
     p95_ms: int | float | None
     sample_count: int | None
     count: int | None
+    series_limited: NotRequired[bool]
 
 
 class _TimingComparison(TypedDict):
@@ -49,7 +50,14 @@ def _sample_counts(timing):
 
 def _timing_observation(timing) -> _TimingObservation:
     sampled, recorded = _sample_counts(timing)
-    return {"p95_ms": _p95(timing), "sample_count": sampled, "count": recorded}
+    observation: _TimingObservation = {
+        "p95_ms": _p95(timing),
+        "sample_count": sampled,
+        "count": recorded,
+    }
+    if _mapping(timing).get("series_limited") is True:
+        observation["series_limited"] = True
+    return observation
 
 
 def _sample_evidence(before, after, delta):
@@ -62,33 +70,61 @@ def _sample_evidence(before, after, delta):
     return "sample_counts_reported"
 
 
-def _compare_timing(name, current, previous) -> _TimingComparison | None:
+def _compare_timing(
+    name, current, previous, *, current_omitted=0, previous_omitted=0
+) -> _TimingComparison | None:
     previous_observation = _timing_observation(previous)
     current_observation = _timing_observation(current)
     before, after = previous_observation["p95_ms"], current_observation["p95_ms"]
-    if before is None and after is None:
+    limited = (
+        previous_observation.get("series_limited")
+        or current_observation.get("series_limited")
+        or (before is None and previous_omitted)
+        or (after is None and current_omitted)
+    )
+    if before is None and after is None and not limited:
         return None
     delta = after - before if before is not None and after is not None else None
+    evidence = (
+        "profiling_series_limited"
+        if limited
+        else _sample_evidence(
+            previous_observation["sample_count"], current_observation["sample_count"], delta
+        )
+    )
     return {
         "name": name,
         "previous": previous_observation,
         "current": current_observation,
         "delta_ms": delta,
-        "evidence": _sample_evidence(
-            previous_observation["sample_count"], current_observation["sample_count"], delta
-        ),
+        "evidence": evidence,
     }
+
+
+def _omitted_timing_records(report):
+    return _count(report.get("profiling_omitted_records")) or 0
 
 
 def _timing_comparisons(current_report, previous_report) -> list[_TimingComparison]:
     current = _mapping(current_report.get("timings"))
     previous = _mapping(previous_report.get("timings"))
-    entries = [
-        entry
-        for name in current.keys() | previous.keys()
-        if name and name != "***"
-        if (entry := _compare_timing(name, current.get(name), previous.get(name))) is not None
-    ]
+    current_omitted = _omitted_timing_records(current_report)
+    previous_omitted = _omitted_timing_records(previous_report)
+    entries = []
+    for name in current.keys() | previous.keys():
+        if not name or name == "***":
+            continue
+        entry = _compare_timing(
+            name,
+            current.get(name),
+            previous.get(name),
+            current_omitted=current_omitted,
+            previous_omitted=previous_omitted,
+        )
+        if entry is not None and (
+            entry["current"]["p95_ms"] is not None or entry["previous"]["p95_ms"] is not None
+        ):
+            entries.append(entry)
     entries.sort(
         key=lambda entry: (
             entry["current"]["p95_ms"] is None,
@@ -116,8 +152,15 @@ def _compare_profiling(current_path, previous_path):
     if _hide_profiling_names(redactions):
         return {"schema": _PROFILING_COMPARISON_SCHEMA, "status": "redacted", "entries": []}
     entries = _timing_comparisons(current, previous)
-    return {
+    result = {
         "schema": _PROFILING_COMPARISON_SCHEMA,
         "status": "available" if entries else "no_timings",
         "entries": entries,
     }
+    omitted = {
+        "previous": _omitted_timing_records(previous),
+        "current": _omitted_timing_records(current),
+    }
+    if any(omitted.values()):
+        result["omitted_timing_records"] = omitted
+    return result

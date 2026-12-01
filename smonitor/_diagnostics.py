@@ -30,6 +30,9 @@ CODES = {
     "SMONITOR-CONFIG-USER-CONSOLE-ONCE-INVALID": {
         "message": "CODES[{code}].user_console_once must be a boolean",
     },
+    "SMONITOR-CONFIG-PROFILING-SERIES-INVALID": {
+        "message": "profiling_max_series must be a nonnegative integer.",
+    },
     "SMONITOR-METADATA-ONLY": {
         "message": "Diagnostic details omitted by capture policy.",
     },
@@ -66,6 +69,14 @@ CODES = {
     "SMONITOR-BUNDLE-PROFILING-POLICY": {
         "message": "The profiling policy is invalid or unavailable.",
         "user_hint": "Supply the policy schema, an explicit workload ID, and one set of bounds per span.",
+    },
+    "SMONITOR-BUNDLE-ATOMIC-INPUT": {
+        "message": "Atomic export requires a single .json or .jsonl file without event append.",
+        "user_hint": "Choose the path to the complete bundle file.",
+    },
+    "SMONITOR-BUNDLE-ATOMIC-WRITE": {
+        "message": "The atomic bundle could not be published.",
+        "user_hint": "Check the destination and its permissions. Use --force to replace an existing file.",
     },
     "SMONITOR-BUNDLE-RENDER-INVALID": {
         "message": "The HTML renderer could not read the bundle or its event rows.",
@@ -233,3 +244,10 @@ class BundleRenderError(ValueError):
         self.code = code
         entry = CODES[code]
         super().__init__(entry["message"].format(run=run) + " " + entry["user_hint"])
+
+
+class AtomicBundleError(ValueError):
+    def __init__(self, code):
+        self.code = code
+        entry = CODES[code]
+        super().__init__(entry["message"] + " " + entry["user_hint"])

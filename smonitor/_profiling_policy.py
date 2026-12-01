@@ -13,6 +13,7 @@ from ._profiling_comparison import (
     _hide_profiling_names,
     _load_profiling_inputs,
     _nonnegative_duration,
+    _omitted_timing_records,
     _timing_observation,
 )
 
@@ -93,6 +94,7 @@ def _policy_report(report, policy):
     timings = _mapping(report.get("timings"))
     return {
         "profiling_meta": {"workload_id": _workload_id(report)},
+        "profiling_omitted_records": _omitted_timing_records(report),
         "timings": {
             name: _timing_observation(timings.get(name))
             for check in policy["checks"]
@@ -106,7 +108,9 @@ def _check_timing(check, entry):
     after = entry["current"]["sample_count"] if entry else None
     delta = entry["delta_ms"] if entry else None
     reason = None
-    if delta is None:
+    if entry and entry["evidence"] == "profiling_series_limited":
+        reason = "profiling_series_limited"
+    elif delta is None:
         reason = "unpaired_p95"
     elif before is None or after is None:
         reason = "sample_counts_unavailable"
@@ -140,12 +144,19 @@ def _evaluate_policy(current, previous, redactions, policy):
 
     after = _mapping(current.get("timings"))
     before = _mapping(previous.get("timings"))
+    current_omitted = _omitted_timing_records(current)
+    previous_omitted = _omitted_timing_records(previous)
     checks = []
     for check in policy["checks"]:
         name = check["name"]
-        checks.append(
-            _check_timing(check, _compare_timing(name, after.get(name), before.get(name)))
+        entry = _compare_timing(
+            name,
+            after.get(name),
+            before.get(name),
+            current_omitted=current_omitted,
+            previous_omitted=previous_omitted,
         )
+        checks.append(_check_timing(check, entry))
     statuses = {check["status"] for check in checks}
     if "outside_tolerance" in statuses:
         status = "outside_tolerance"
