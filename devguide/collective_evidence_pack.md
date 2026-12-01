@@ -159,6 +159,42 @@ while the backend was hidden from dependency discovery. The SMonitor
 buffer had no new event. Restoring discovery let the backend load. The
 direct loading path in PyUnitWizard owns the missing diagnostic.
 
+### OpenMM recovery in the local Sentinel history
+
+The [recovery pilot](../benchmarks/sentinel_openmm_recovery.py) exercises the
+direct loader with OpenMM installed. It temporarily hides only `openmm.unit`
+from DepDigest's discovery. The failure and retry captures run in fresh
+processes so each has its own counters. In the retry process the pilot
+restores discovery before capturing the successful attempt. Profiling is off
+and each bundle exports at most eight event rows.
+
+Run from the SMonitor checkout in `MolI_dev@3.14`. Point
+`pyunitwizard_source` to the checkout containing PyUnitWizard commit
+`2dacb7b` and `workspace` to the sibling ArgDigest and DepDigest checkouts.
+
+```bash
+PYTHONPATH="$PWD:$pyunitwizard_source:$workspace/argdigest:$workspace/depdigest" \
+  python -B benchmarks/sentinel_openmm_recovery.py "$destination"
+```
+
+Choose a new directory for `destination`. Open `sentinel/index.html` and
+use the failed run as the reference. The pilot checks the rich bundles and
+the rendered pages.
+
+| Capture | Evidence |
+| --- | --- |
+| `failed` | One `DEP-ERR-MISS-001` from `pyunitwizard.configure.load_library`. The report shows the OpenMM installation commands. |
+| `recovered` | The comparison marks the incident as previous only. OpenMM converts 1 nm to 10 Å and the result is saved in `runs/recovered/conversion.json`. |
+| `incomplete` | The failure summary retains the incident count and has zero exported event rows. The summary cannot verify a retry or a conversion. |
+
+`verification.json` records the diagnostic delta, the verified value,
+what the incomplete capture lacks, and the matching Sentinel pages. With
+PyUnitWizard `e26492d`, the pilot fails at the required diagnostic check.
+Local verification used OpenMM 8.6.1, ArgDigest `81f1c55` and DepDigest
+`5ef6b22`.
+[PyUnitWizard PR #92](https://git.uibcdf.org/MolI/pyunitwizard/pulls/92)
+contains the tested fix.
+
 ### Cross-library diagnostic baseline
 
 The collective test now builds an identity baseline with
