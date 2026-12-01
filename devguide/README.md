@@ -5,6 +5,28 @@ GitHub issue mappings and recovery status.
 
 This folder collects developer documentation for `smonitor`.
 
+## Development checkpoint (2026-11-30)
+
+Private Forgejo `main` includes the Sentinel viewer, live history, profiling
+comparisons and attempt-scoped diagnostic guidance. The internal `0.24.0` tag
+records the Sentinel development checkpoint at `25cd1e6`. The public package
+baseline is `0.23.0`. [Internal tag](https://git.uibcdf.org/MolI/smonitor/src/tag/0.24.0) ·
+[Public release](https://github.com/uibcdf/smonitor/releases/tag/0.23.0)
+
+Commit `38724ea` adopts `policy-v1.6.0` and includes regression checks for
+citation metadata and Sentinel snapshots. Validation on Ixtlilton in
+`MolI_dev@3.14` passed 1,076 tests, 92.10% branch coverage, seven strict-schema
+checks, Ruff, Sphinx and an isolated wheel install. [Integrated commit](https://git.uibcdf.org/MolI/smonitor/commit/38724ea58bff660fea3d9b695e4ccabac55919fa) ·
+[Validation receipt](https://git.uibcdf.org/MolI/smonitor/issues/1#issuecomment-12613)
+
+Use the [manual Linux validation procedure](../devtools/README.md#manual-linux-validation-on-ixtlilton)
+for the next candidate. Forgejo's inherited policy workflow failed before
+starting a job. The shared Forgejo rollout remains paused. [Actions run](https://git.uibcdf.org/MolI/smonitor/actions/runs/66) ·
+[Forgejo CI tracking](https://git.uibcdf.org/MolI/MolI-git/issues/9)
+
+The guided JupyterLab pilot and `molsys-ai-agent` integration are on hold. The
+implementation plan retains the criteria for both pilots. [Sentinel adoption plan](implementation_plan.md#sentinel-adoption-plan)
+
 ## Development checkpoint (2026-11-28)
 
 Private Forgejo `main` is the development line. The runtime work recorded
@@ -26,10 +48,9 @@ The 0.23.0 publication receipts below establish the public baseline.
 
 ### Direction and validation
 
-The next deliverable is Project B's offline HTML renderer for one existing
-bundle. Follow the [next development steps](implementation_plan.md#next-development-steps)
-for the first render slice, the collective Pytest Receptor evidence gap, and
-the next measured startup changes.
+Project B's offline HTML renderer for one existing bundle was the next
+deliverable at this checkpoint. Later Sentinel work is described in the
+[implementation plan](implementation_plan.md#next-development-steps).
 
 Use `MolI_dev@3.14` for local development checks. This checkpoint passed 328
 selected tests under Python 3.14.10, including the collective integration,
@@ -37,11 +58,9 @@ along with Ruff and the developer-guide index checks. The
 [collective evidence pack](collective_evidence_pack.md) records the tested
 source, inputs and commands.
 
-Complete validation and Ixtlilton CI remain deferred. Record the full
-applicable checks on the exact candidate when an Ixtlilton turn becomes
-available. The current workflow calls `policy-v1.5.4` and the suite-policy
-upgrade is tracked by SMonitor. [MolI validation #69](https://git.uibcdf.org/MolI/MolI/issues/69) ·
-[SMonitor policy adoption #1](https://git.uibcdf.org/MolI/smonitor/issues/1)
+The workflow still called `policy-v1.5.4` at this checkpoint. The later
+Ixtlilton run and policy adoption are recorded in the
+[2026-11-30 checkpoint](#development-checkpoint-2026-11-30).
 
 ## Recommended Reading Order
 0) `../SPEC_SMONITOR.md` — Product scope, architecture, and roadmap decisions.
