@@ -35,7 +35,7 @@ limit, the reference compared with itself passed and the controlled
 slowdown exceeded the limit. The `trajectory.rmsd` P95 rose from 20.5 to
 57.3 ms and the scientific output hashes agreed. A capture with two samples
 and a `0.25.0` capture without a workload ID both returned insufficient
-evidence. The full pilot and exact-candidate validation remain pending.
+evidence.
 
 ### Profiling policy pilot
 
@@ -72,6 +72,29 @@ eight samples, the independent repeat stayed within tolerance (−0.09 ms).
 The controlled slowdown exceeded it (+40.21 ms), and the short capture
 reported insufficient evidence (two samples). The three full-capture
 scientific output hashes agreed.
+
+### Exact-candidate validation
+
+The Ixtlilton run validated `9c53b2f8d419dd8fbc3ac6bb8bdc537fa6f3c6cd`
+on Linux x86-64 with Python 3.14.10 in `MolI_dev@3.14`. MolSysMT
+`a8bf1f17` analyzed 512 structures. The reference, independent repeat, and
+slowdown each recorded 24 samples and produced the same scientific SHA-256.
+The P95 tolerance was 30 ms, with a minimum of 20 samples per run.
+
+| Capture | `trajectory.rmsd` P95 | Change from reference | Samples | Policy result |
+| --- | ---: | ---: | ---: | --- |
+| Reference | 30.15 ms | | 24 | |
+| Independent repeat | 28.66 ms | −1.49 ms | 24 | Within tolerance |
+| Controlled slowdown | 85.60 ms | +55.45 ms | 24 | Outside tolerance |
+| Short capture | 25.94 ms | −4.21 ms | 2 | Insufficient evidence |
+
+The full suite passed 1,109 tests with 92.34% branch coverage and all seven
+strict-schema tests. The collective pilot, 15 distribution input routes,
+Ruff, Sphinx, and isolated package checks passed. The installed development
+wheel `0.25.0+3.g9c53b2f` rendered the slowdown as outside tolerance. Its
+SHA-256 is `4353b87a4a6b5f267219534889c2428ffc3ce44a69b3511144fd77e32bb5f79a`.
+The one-CPU unit took 1 min 30.496 s, peaked at 220.3 MiB, and used zero swap.
+[Ixtlilton coordination record](https://git.uibcdf.org/MolI/MolI-Infraestructura/issues/1)
 
 ### Policy results in the Sentinel history
 
