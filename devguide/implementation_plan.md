@@ -23,8 +23,27 @@ The comparison views now show diagnostic coverage and P95 sample evidence.
 A smoke run with eight structures and two repetitions per mode produced the
 same scientific output in all four modes. The limited export kept the
 diagnostic in its retained counts with zero event rows shown. Ten unchanged
-history requests returned HTTP 304 with empty bodies. The full measurement
-and exact-candidate validation remain pending.
+history requests returned HTTP 304 with empty bodies.
+
+The full Ixtlilton run validated `96885ec` with `MolI_dev@3.14` and
+MolSysMT `a8bf1f17`. All 12 pilot runs used 512 structures and 24 repetitions.
+Their scientific output hashes agreed. `trajectory.rmsd` had the largest P95
+increase in each of the three groups. Its median P95 was 30.9 ms in the
+reference and 91.8 ms with the controlled slowdown. Each limited export
+retained `MSM-ERR-ARG-001` and showed zero event rows.
+
+Across 30 alternating pairs in the same process, the median additional CPU
+time for profiling and diagnostic capture was 5.94 ms per analysis (2.16%).
+The middle half of the differences ranged from −0.91 to 12.21 ms. In the
+separate-process runs, median peak RSS was 302.6 MiB with capture off and
+302.9 MiB for the reference. The median reference export took 5.03 ms and
+wrote 109,140 bytes. Conditional polling used a median 1.39 ms of combined
+client and server CPU with four runs and 5.22 ms with 96. All 40 unchanged
+requests returned HTTP 304 with empty bodies.
+
+The exact candidate passed 1,080 tests with 92.15% branch coverage, all
+seven strict-schema tests, Ruff, Sphinx and the isolated wheel check.
+[Ixtlilton validation record](https://git.uibcdf.org/MolI/MolI-Infraestructura/issues/1#issuecomment-12767)
 
 ### Terminal comparison pilot
 
