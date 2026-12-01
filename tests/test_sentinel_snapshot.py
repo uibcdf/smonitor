@@ -269,6 +269,8 @@ def test_shared_history_retains_zero_and_marks_unselected_counts(tmp_path, monke
         _command(monkeypatch, "render", current, "--previous", reference, "--out", comparison) == 0
     )
     text = comparison.read_text(encoding="utf-8")
+    assert "<td>Previous</td><td>1</td><td>&mdash;</td><td>Selected code counts</td>" in text
+    assert "<td>Current</td><td>3</td><td>&mdash;</td><td>Selected code counts</td>" in text
     assert "<td>0</td><td>2</td><td>+2</td>" in text
     assert "<td>&mdash;</td><td>1</td><td>&mdash;</td>" in text
     assert "trajectory.fit" in text and "0.23.0 (development)" in text
@@ -307,6 +309,23 @@ def test_shared_history_retains_zero_and_marks_unselected_counts(tmp_path, monke
         )
         == 2
     )
+
+
+def test_shared_comparison_identifies_redacted_counts(tmp_path, monkeypatch):
+    reference = _rich_bundle(tmp_path / "reference.json")
+    source = _rich_bundle(tmp_path / "rich.json", redactions=("code",))
+    shared = tmp_path / "shared.json"
+    output = tmp_path / "comparison.html"
+    assert (
+        _command(monkeypatch, "prepare-share", source, "--out", shared, "--allow-code", "DEMO-E001")
+        == 0
+    )
+
+    assert _command(monkeypatch, "render", shared, "--previous", reference, "--out", output) == 0
+
+    page = output.read_text(encoding="utf-8")
+    assert page.count("<td>Code counts redacted</td>") == 2
+    assert "DEMO-E001" not in page and "PRIVATE-W001" not in page
 
 
 def test_receive_keeps_one_run_and_rejects_stale_or_conflicting_revisions(

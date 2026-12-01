@@ -62,12 +62,20 @@ and shows groups with a diagnostic code available in either bundle. Each run
 also has its own incident summary and exported event rows. For directory
 exports, select their separate rows with `--events` and `--previous-events`.
 
+**Comparison evidence** shows the retained event total, the event rows shown,
+and the available counts for each run. A limited or summary-only export can
+still supply retained fingerprint counts for the comparison. The table marks
+redacted and unavailable counts explicitly. Shared snapshots list selected
+code counts and have no event rows.
+
 The profiling table initially ranks functions and spans by current P95 per
 call in milliseconds. In **Order by**, choose **Largest P95 increase** to
 bring the largest increases from the reference to the top. Timings that lack
 either P95 appear after the paired timings in that order. The table shows
-the samples used out of recorded calls where available. Compare matching
-workloads with enough samples to interpret timing changes.
+the samples used out of recorded calls where available. **Sample evidence**
+marks missing P95 pairs and unavailable sample counts. It flags pairs with
+fewer than 20 samples on either side because their nominal upper 5% contains
+less than one sample. Compare matching workloads when interpreting timing changes.
 
 Both run views apply the combined redaction settings. Fingerprint redaction
 suppresses the incident comparison, and source redaction hides named profiling

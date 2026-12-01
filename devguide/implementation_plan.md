@@ -1,5 +1,77 @@
 # smonitor Developer Guide — Implementation Plan
 
+## 0.25.0 implementation plan
+
+Make local Sentinel comparisons show the evidence behind a change and measure
+the cost of collecting and reading that evidence. Start from the internal
+`0.24.0` checkpoint and the validated Forgejo `main` revision `38724ea`.
+[Development checkpoint](README.md#development-checkpoint-2026-11-30)
+
+| Order | Implementation | Done when |
+| --- | --- | --- |
+| 1 | Show diagnostic comparison evidence in `smonitor render --previous` and reuse it in history. | The view shows retained events, visible rows and count availability for both runs. Limited row exports keep valid retained counts. Redacted or missing counts stay unavailable. Tests cover rich bundles, sidecar rows and shared snapshots. |
+| 2 | Show the sample evidence behind each P95 comparison. | The view identifies missing percentile pairs and limited or unknown sample counts. The recorded values remain visible with their workload caveat. A controlled slowdown ranks the affected span first by increase. |
+| 3 | Make the MolSysMT comparison reproducible from the terminal and measure overhead. | A reference, a controlled slowdown and a limited capture reproduce the expected diagnostic and profiling outcomes. The scientific outputs agree. The record includes CPU and memory with capture off and on, export cost, and the cost of polling an unchanged local history. |
+
+Keep capture explicit and the comparison available offline. Use the existing
+bundle contracts and redaction rules. The JupyterLab recovery pilot and
+`molsys-ai-agent` integration keep their own readiness criteria. Validate the
+exact development candidate using the
+[manual Ixtlilton procedure](../devtools/README.md#manual-linux-validation-on-ixtlilton).
+
+The comparison views now show diagnostic coverage and P95 sample evidence.
+A smoke run with eight structures and two repetitions per mode produced the
+same scientific output in all four modes. The limited export kept the
+diagnostic in its retained counts with zero event rows shown. Ten unchanged
+history requests returned HTTP 304 with empty bodies. The full measurement
+and exact-candidate validation remain pending.
+
+### Terminal comparison pilot
+
+Use the local MolSysMT `traj_pentalanine.h5msm` fixture and the editable
+`MolI_dev@3.14` environment. Record the exact SMonitor and MolSysMT source
+revisions and the fixture hash. Run each mode in a fresh process on one CPU
+with native threads limited to one. Use the Ixtlilton procedure for the
+full measurement. [Pilot entry point](../benchmarks/sentinel_molsysmt.py)
+
+```bash
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+export RAYON_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+for mode in off reference slowdown limited; do
+    python benchmarks/sentinel_molsysmt.py "$trajectory" "$runs/$mode" --mode "$mode"
+done
+python -m smonitor.cli render "$runs/slowdown/bundle.json" \
+    --previous "$runs/reference/bundle.json" --out "$runs/slowdown.html"
+python -m smonitor.cli render "$runs/limited/bundle.json" \
+    --previous "$runs/reference/bundle.json" --out "$runs/limited.html"
+```
+
+Set `trajectory` to the fixture path and `runs` to a fresh scratch directory
+before launching the commands. The default workload uses 512 structures and
+24 repetitions per mode. Compare the scientific output SHA-256 values in
+the four `metrics.json` files. Compare workload CPU and peak RSS between
+`off` and `reference`, and report export timing and bytes separately. Use
+repeated groups with varied mode order when estimating overhead. In the
+limited export, look for `MSM-ERR-ARG-001` in the retained counts with zero
+event rows shown. In the slowdown, check the P95 increase for
+`trajectory.rmsd` and the sample counts in both runs.
+
+For unchanged history polling, start
+`smonitor history "$runs" --reference reference --serve` in a separate
+terminal. Use the printed URL as `history_url` and retain status, body size,
+and wall time for each conditional request. The unchanged responses should
+be 304 with an empty body. Stop the local server once the probe ends.
+
+```bash
+etag=$(curl -fsS -D - -o /dev/null "$history_url" |
+    awk 'tolower($1) == "etag:" { sub(/\r$/, "", $2); print $2 }')
+test -n "$etag"
+for poll in {1..20}; do
+    curl -fsS -H "If-None-Match: $etag" -o /dev/null \
+        -w '%{http_code} %{size_download} %{time_total}\n' "$history_url"
+done
+```
+
 ## Sentinel adoption plan
 
 The goal is to help users recover from common failures and give maintainers

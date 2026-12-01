@@ -527,6 +527,15 @@ def test_render_compares_retained_incidents_and_profiling(tmp_path, monkeypatch)
     comparison = page.split('id="comparison-title"')[1].split('id="profiling-title"')[0]
     timings = page.split('id="profiling-title"')[1].split('id="current-run"')[0]
     assert "<h1>Sentinel</h1>" in page
+    assert '<h3 id="comparison-evidence">Comparison evidence</h3>' in comparison
+    assert (
+        "<tr><td>Previous</td><td>3</td><td>3</td><td>Retained fingerprint counts</td></tr>"
+        in comparison
+    )
+    assert (
+        "<tr><td>Current</td><td>4</td><td>1</td><td>Retained fingerprint counts</td></tr>"
+        in comparison
+    )
     assert "<dt>New</dt><dd>1</dd>" in comparison
     assert "<dt>Recurrent</dt><dd>1</dd>" in comparison
     assert "<dt>Previous only</dt><dd>1</dd>" in comparison
@@ -559,6 +568,7 @@ def test_render_comparison_applies_redaction_to_both_views(tmp_path, monkeypatch
     assert _run_render(monkeypatch, current, output, "--previous", str(previous)) == 0
     page = output.read_text(encoding="utf-8")
     assert "Fingerprint redaction limits comparison" in page
+    assert page.count("<td>Fingerprint counts redacted</td>") == 2
     assert "Source redaction hides named profiling entries" in page
     assert 'id="profiling-order"' not in page
     assert "***" in page
@@ -573,7 +583,7 @@ def test_profiling_comparison_can_order_by_increase_with_incomplete_pairs(tmp_pa
         [],
         [
             ("demo.expensive", 70.0),
-            ("demo.regression", 4.0),
+            *([("demo.regression", 4.0)] * 24),
             ("demo.faster", 24.0),
             ("demo.old", 6.0),
         ],
@@ -585,7 +595,7 @@ def test_profiling_comparison_can_order_by_increase_with_incomplete_pairs(tmp_pa
         [
             ("demo.expensive", 72.0),
             ("demo.new", 40.0),
-            ("demo.regression", 15.0),
+            *([("demo.regression", 15.0)] * 24),
             ("demo.faster", 7.0),
         ],
     )
@@ -595,17 +605,48 @@ def test_profiling_comparison_can_order_by_increase_with_incomplete_pairs(tmp_pa
     timings = page.split('id="profiling-title"', 1)[1].split('id="current-run"', 1)[0]
     assert '<option value="increase">Largest P95 increase</option>' in timings
     assert 'data-increase-order="2 0 3 1 4"' in timings
-    assert "<td>4.000</td><td>15.000</td><td>+11.000</td><td>1 / 1</td><td>1 / 1</td>" in timings
+    assert (
+        "<td>4.000</td><td>15.000</td><td>+11.000</td><td>24 / 24</td><td>24 / 24</td>"
+        "<td>At least 20 samples per run</td>" in timings
+    )
+    assert "<td>Fewer than 20 samples</td>" in timings
+    assert timings.count("<td>Unpaired P95</td>") == 2
 
 
-def test_render_comparison_needs_counts_to_report_absence(tmp_path, monkeypatch):
+@pytest.mark.parametrize("sample_count", [None, 2], ids=["missing", "more-than-calls"])
+def test_profiling_comparison_describes_unknown_sample_counts(tmp_path, monkeypatch, sample_count):
+    previous = _snapshot(monkeypatch, tmp_path / "previous.json", [], [("demo.fit", 4.0)])
+    current = _snapshot(monkeypatch, tmp_path / "current.json", [], [("demo.fit", 10.0)])
+    bundle = json.loads(previous.read_text(encoding="utf-8"))
+    bundle["report"]["timings"]["demo.fit"]["sample_count"] = sample_count
+    previous.write_text(json.dumps(bundle), encoding="utf-8")
+    output = tmp_path / "comparison.html"
+
+    assert _run_render(monkeypatch, current, output, "--previous", str(previous)) == 0
+
+    page = output.read_text(encoding="utf-8")
+    assert (
+        "<td>4.000</td><td>10.000</td><td>+6.000</td><td>— / 1</td><td>1 / 1</td>"
+        "<td>Sample counts unavailable</td>" in page
+    )
+
+
+@pytest.mark.parametrize("fingerprints", [None, {"demo": "invalid"}], ids=["missing", "invalid"])
+def test_render_comparison_needs_counts_to_report_absence(tmp_path, monkeypatch, fingerprints):
     previous = tmp_path / "previous.json"
-    previous.write_text('{"report": {}}', encoding="utf-8")
+    previous.write_text(
+        json.dumps({"report": {"events_by_fingerprint": fingerprints}}), encoding="utf-8"
+    )
     current = _snapshot(monkeypatch, tmp_path / "current.json", ["DEMO-NEW"], [])
     output = tmp_path / "sentinel.html"
     assert _run_render(monkeypatch, current, output, "--previous", str(previous)) == 0
     page = output.read_text(encoding="utf-8")
     assert "needs retained fingerprint counts from both bundles" in page
+    assert (
+        "<tr><td>Previous</td><td>&mdash;</td><td>0</td><td>Fingerprint counts unavailable</td></tr>"
+        in page
+    )
+    assert "<td>Retained fingerprint counts</td>" in page
     assert "<dt>New</dt>" not in page
     assert "DEMO-NEW" in page.split('id="current-run"')[1]
 
@@ -666,6 +707,7 @@ def test_history_links_reference_regression_and_correction(tmp_path, monkeypatch
     regression = (relocated / "compare-2.html").read_text(encoding="utf-8")
     assert 'href="compare-2.html"' in index and 'href="index.html"' in regression
     assert 'href="run-2.html"' in regression
+    assert '<h3 id="comparison-evidence">Comparison evidence</h3>' in regression
     assert "DEMO-NEW" in regression and "<td>4.000</td><td>12.000</td><td>+8.000</td>" in regression
     assert "DEMO-NEW" not in correction and "<dt>New</dt><dd>0</dd>" in correction
     assert "DEMO-NEW" in (relocated / "run-2.html").read_text(encoding="utf-8")
@@ -1009,6 +1051,8 @@ def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch,
             assert status == 200
             assert "PRIVATE-W001" not in content and "demo.private" not in content
             assert "Diagnostic guidance" not in content
+            if page == "compare-new.html":
+                assert content.count("<td>Fingerprint counts redacted</td>") == 2
 
         valid.unlink()
         status, restored, _ = read(base + "index.html", {"If-None-Match": masked_revision})

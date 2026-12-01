@@ -19,6 +19,7 @@ from .bundle import _identity_deltas
 from .guidance import _load_guidance
 
 _PROFILING_NAMES_HIDDEN = "Source redaction hides named profiling entries."
+_P95_TAIL_SAMPLE_COUNT = 20
 
 _HISTORY_STYLE = """
   main { max-width: 86rem; }
@@ -58,7 +59,7 @@ const filters = section.querySelector(".filters");
 if (filters) {
   const query = filters.querySelector("input");
   const status = filters.querySelector("select");
-  const rows = Array.from(section.querySelectorAll("tbody tr"));
+  const rows = Array.from(section.querySelectorAll('.table[aria-labelledby="comparison-title"] tbody tr'));
   const result = section.querySelector(".filter-result");
   function filterRows() {
     const text = query.value.trim().toLowerCase();
@@ -101,17 +102,70 @@ _PROFILING_ORDER_SCRIPT = """
 """
 
 
+def _comparison_evidence(previous, current, previous_counts, current_counts):
+    rows = [
+        (
+            label,
+            _count(run.report.get("events_buffered")),
+            None if run.shared else len(run.events),
+            counts,
+        )
+        for label, run, counts in (
+            ("Previous", previous, previous_counts),
+            ("Current", current, current_counts),
+        )
+    ]
+    return '<h3 id="comparison-evidence">Comparison evidence</h3>' + _table(
+        ("Run", "Retained events", "Event rows shown", "Available counts"),
+        rows,
+        section="comparison-evidence",
+        empty="No comparison evidence is available.",
+    )
+
+
+def _code_count_evidence(run, redactions):
+    if "code" in redactions.fields:
+        return "Code counts redacted"
+    if run.code_counts is None:
+        return "Code counts unavailable"
+    return "Selected code counts" if run.shared else "Retained code counts"
+
+
+def _fingerprint_counts_available(run):
+    return run.fingerprints is not None and all(
+        _count(count) is not None for count in run.fingerprints.values()
+    )
+
+
 def _incident_comparison(current, previous, redactions):
     if current.shared or previous.shared:
-        return _compare_shared_codes(current, previous)
+        evidence = _comparison_evidence(
+            previous,
+            current,
+            _code_count_evidence(previous, redactions),
+            _code_count_evidence(current, redactions),
+        )
+        return evidence + _compare_shared_codes(current, previous)
     if "fingerprint" in redactions.fields:
-        return '<p class="empty">Fingerprint redaction limits comparison to the run summaries.</p>'
-    if any(
-        run.fingerprints is None
-        or any(_count(count) is None for count in run.fingerprints.values())
-        for run in (current, previous)
-    ):
-        return '<p class="empty">This view needs retained fingerprint counts from both bundles.</p>'
+        hidden = "Fingerprint counts redacted"
+        evidence = _comparison_evidence(previous, current, hidden, hidden)
+        return evidence + (
+            '<p class="empty">Fingerprint redaction limits comparison to the run summaries.</p>'
+        )
+    available = "Retained fingerprint counts"
+    unavailable = "Fingerprint counts unavailable"
+    previous_available = _fingerprint_counts_available(previous)
+    current_available = _fingerprint_counts_available(current)
+    evidence = _comparison_evidence(
+        previous,
+        current,
+        available if previous_available else unavailable,
+        available if current_available else unavailable,
+    )
+    if not (previous_available and current_available):
+        return evidence + (
+            '<p class="empty">This view needs retained fingerprint counts from both bundles.</p>'
+        )
 
     current_rows = {row[2]: row for row in current.incidents}
     previous_rows = {row[2]: row for row in previous.incidents}
@@ -168,7 +222,8 @@ def _incident_comparison(current, previous, redactions):
         else ""
     )
     return (
-        '<p class="scope">Counts describe retained snapshots. Each group has a code in at least '
+        evidence
+        + '<p class="scope">Counts describe retained snapshots. Each group has a code in at least '
         "one bundle.</p>" + metrics + filters + table
     )
 
@@ -208,13 +263,32 @@ def _duration(value, *, signed=False):
     return f"{value:+.3f}" if signed else f"{value:.3f}"
 
 
-def _samples(timing):
+def _sample_counts(timing):
     timing = _mapping(timing)
     recorded = _count(timing.get("count"))
     sampled = _count(timing.get("sample_count"))
+    if recorded is None or (sampled is not None and sampled > recorded):
+        sampled = None
+    return sampled, recorded
+
+
+def _samples(timing):
+    sampled, recorded = _sample_counts(timing)
     if recorded is None:
         return None
     return f"{sampled if sampled is not None else '—'} / {recorded}"
+
+
+def _profiling_evidence(previous, current, change):
+    if change is None:
+        return "Unpaired P95"
+    before, _ = _sample_counts(previous)
+    after, _ = _sample_counts(current)
+    if before is None or after is None:
+        return "Sample counts unavailable"
+    if min(before, after) < _P95_TAIL_SAMPLE_COUNT:
+        return f"Fewer than {_P95_TAIL_SAMPLE_COUNT} samples"
+    return f"At least {_P95_TAIL_SAMPLE_COUNT} samples per run"
 
 
 def _hide_profiling_names(redactions):
@@ -263,6 +337,7 @@ def _profiling(current, previous, redactions):
             "Change (ms)",
             "Previous samples / calls",
             "Current samples / calls",
+            "Sample evidence",
         ),
         [
             (
@@ -272,13 +347,19 @@ def _profiling(current, previous, redactions):
                 _duration(change, signed=True),
                 _samples(previous_timings.get(name)),
                 _samples(current_timings.get(name)),
+                _profiling_evidence(previous_timings.get(name), current_timings.get(name), change),
             )
             for (name, before, after), change in zip(rows, changes, strict=True)
         ],
         section="profiling-title",
         empty="Neither bundle contains P95 timing samples.",
     )
-    return '<p class="scope">Compare matching workloads.</p>' + _profiling_order(changes) + table
+    return (
+        f'<p class="scope">Compare matching workloads. Fewer than {_P95_TAIL_SAMPLE_COUNT} '
+        "samples leave less than one sample in the nominal upper 5%.</p>"
+        + _profiling_order(changes)
+        + table
+    )
 
 
 def render_comparison(
