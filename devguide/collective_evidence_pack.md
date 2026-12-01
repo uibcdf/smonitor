@@ -132,6 +132,33 @@ published Pytest Receptor 1.2.2. The clean sibling snapshots were ArgDigest
 reloaded SMonitor in the subprocess and failed the gate with
 `diagnostics_missing`.
 
+### Diagnosis and recovery in user and agent profiles
+
+The [collective test module](../tests/e2e/test_collective_error_path.py)
+exercises a length constraint whose input is a time quantity, and a
+workflow that gates its Pint conversion through DepDigest. Each case runs
+under both profiles. The user sees the failing argument and the required
+dimension, or the commands for installing the backend. The agent receives
+a JSON record with the code, caller, correlation ID and the diagnostic
+context. The code, source and fingerprint agree across both profiles.
+
+The corrected length satisfies the argument contract. For the dependency
+case, the test temporarily hides Pint from DepDigest's discovery during the
+failed attempt. Restoring discovery lets PyUnitWizard convert 1 nm to
+10 Å without another `DEP-ERR-MISS-001`. The environment and installed
+packages are reused throughout.
+
+```bash
+SMONITOR_REQUIRE_COLLECTIVE_E2E=1 python -B -m pytest --receptor=llm \
+  -o 'receptor_rerun_command=python -m pytest' tests/e2e/test_collective_error_path.py
+```
+
+In a separate probe of PyUnitWizard `e26492d`, direct
+`configure.load_library("openmm.unit")` raised `ModuleNotFoundError`
+while the backend was hidden from dependency discovery. The SMonitor
+buffer had no new event. Restoring discovery let the backend load. The
+direct loading path in PyUnitWizard owns the missing diagnostic.
+
 ### Cross-library diagnostic baseline
 
 The collective test now builds an identity baseline with

@@ -20,6 +20,7 @@ SIBLING_SMON = REPO_ROOT.parent / "smonitor"
 INVALID_QUANTITY_CODE = "ARG-ERR-VAL-001"
 INVALID_QUANTITY_CORRELATION = "unit-pilot-invalid"
 UNEXPECTED_TYPE_CODE = "ARG-ERR-TYPE-001"
+MISSING_DEPENDENCY_CODE = "DEP-ERR-MISS-001"
 
 
 #: CI sets this so a missing sibling is a failure rather than a silent skip. The
@@ -72,11 +73,54 @@ def _force_fresh_imports(packages: list[str]):
         sys.modules.update(removed)
 
 
+def _capture_profile(smonitor, directory, profile):
+    json_handler = importlib.import_module("smonitor.handlers.json").JsonHandler
+    path = directory / "diagnostics.jsonl"
+    handlers = [json_handler(str(path))]
+    if profile == "user":
+        console = importlib.import_module("smonitor.handlers.console").ConsoleHandler
+        handlers.insert(0, console())
+    manager = smonitor.configure(
+        profile=profile,
+        level="WARNING",
+        handlers=handlers,
+        event_buffer_size=400,
+        enabled=True,
+        capture_logging=False,
+        capture_warnings=False,
+    )
+    return manager, path
+
+
+def _diagnostic_attempt(path, code, correlation_id, *, profile):
+    records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    (record,) = [
+        record
+        for record in records
+        if record["code"] == code and record["correlation_id"] == correlation_id
+    ]
+    normalized = record["normalized"]
+    assert record["profile"] == profile
+    assert normalized["code"] == code
+    assert normalized["correlation_id"] == correlation_id
+    assert normalized["fingerprint"]
+    return record
+
+
+def _profile_identity(record):
+    normalized = record["normalized"]
+    return tuple(normalized[key] for key in ("code", "source", "fingerprint"))
+
+
 def test_collective_error_path_emits_contract_signal_and_dependency_hints(tmp_path, capsys):
-    _exercise_collective_error_path(tmp_path, capsys, fresh_smonitor=True)
+    user = _exercise_collective_error_path(tmp_path / "user", capsys, fresh_smonitor=True)
+    agent = _exercise_collective_error_path(
+        tmp_path / "agent", capsys, fresh_smonitor=True, profile="agent"
+    )
+    assert _profile_identity(user) == _profile_identity(agent)
 
 
-def _exercise_collective_error_path(tmp_path, capsys, *, fresh_smonitor):
+def _exercise_collective_error_path(tmp_path, capsys, *, fresh_smonitor, profile="user"):
     _require_siblings()
     paths = [SIBLING_PYW, SIBLING_ARG, SIBLING_DEP, SIBLING_SMON]
     packages = ["pyunitwizard", "argdigest", "depdigest"]
@@ -89,18 +133,7 @@ def _exercise_collective_error_path(tmp_path, capsys, *, fresh_smonitor):
         smonitor = importlib.import_module("smonitor")
         puw_support = importlib.import_module("argdigest.contrib.pyunitwizard_support")
 
-        console = importlib.import_module("smonitor.handlers.console").ConsoleHandler()
-        json_handler = importlib.import_module("smonitor.handlers.json").JsonHandler
-        agent_path = tmp_path / "diagnostics.jsonl"
-        manager = smonitor.configure(
-            profile="user",
-            level="WARNING",
-            handlers=[console, json_handler(str(agent_path))],
-            event_buffer_size=400,
-            enabled=True,
-            capture_logging=False,
-            capture_warnings=False,
-        )
+        manager, diagnostics_path = _capture_profile(smonitor, tmp_path, profile)
 
         puw.configure.reset()
         puw.configure.load_library(["pint"])
@@ -132,9 +165,12 @@ def _exercise_collective_error_path(tmp_path, capsys, *, fresh_smonitor):
 
         diagnostic_code = caught.value.code
         assert diagnostic_code == INVALID_QUANTITY_CODE
-        user_output = capsys.readouterr().err
-        assert "distance" in user_output and "[L]" in user_output
-        assert caught.value.hint and caught.value.hint in user_output
+        console_output = capsys.readouterr().err
+        if profile == "user":
+            assert "distance" in console_output and "[L]" in console_output
+            assert caught.value.hint and caught.value.hint in console_output
+        else:
+            assert not console_output
         assert any(
             event["code"] == diagnostic_code
             and event["correlation_id"] == INVALID_QUANTITY_CORRELATION
@@ -156,15 +192,14 @@ def _exercise_collective_error_path(tmp_path, capsys, *, fresh_smonitor):
             assert _accept_distance(corrected_distance) is corrected_distance
         assert all(event["code"] != diagnostic_code for event in manager.recent_events()[start:])
 
-        agent_records = [
-            json.loads(line)["normalized"]
-            for line in agent_path.read_text(encoding="utf-8").splitlines()
-        ]
-        failures = [record for record in agent_records if record["code"] == diagnostic_code]
-        assert failures
-        assert all(record["correlation_id"] == INVALID_QUANTITY_CORRELATION for record in failures)
+        record = _diagnostic_attempt(
+            diagnostics_path, diagnostic_code, INVALID_QUANTITY_CORRELATION, profile=profile
+        )
+        assert record["extra"]["argname"] == "distance"
+        assert record["normalized"]["caller"].endswith("_accept_distance")
         assert any(
-            event["code"] == diagnostic_code and event["fingerprint"] == failures[0]["fingerprint"]
+            event["code"] == diagnostic_code
+            and event["fingerprint"] == record["normalized"]["fingerprint"]
             for event in support_bundle["events"]
         )
 
@@ -173,6 +208,85 @@ def _exercise_collective_error_path(tmp_path, capsys, *, fresh_smonitor):
         pint_rows = [item for item in dependencies if item.get("library") == "pint"]
         assert pint_rows
         assert "install" in pint_rows[0]
+        return record
+
+
+def test_optional_dependency_reports_install_actions_and_retries(tmp_path, capsys, monkeypatch):
+    _require_siblings()
+    paths = [SIBLING_PYW, SIBLING_DEP, SIBLING_ARG, SIBLING_SMON]
+    with (
+        _prepend_paths(paths),
+        _force_fresh_imports(["pyunitwizard", "depdigest", "argdigest", "smonitor"]),
+    ):
+        puw = importlib.import_module("pyunitwizard")
+        depdigest = importlib.import_module("depdigest")
+        checker = importlib.import_module("depdigest.core.checker")
+        smonitor = importlib.import_module("smonitor")
+
+        puw.configure.reset()
+        puw.configure.load_library("pint")
+        puw.configure.set_default_parser("pint")
+
+        @depdigest.dep_digest("pint")
+        def convert_distance():
+            length = puw.quantity(1.0, "nanometer", form="pint")
+            return puw.get_value(length, to_unit="angstrom")
+
+        config = depdigest.DepConfig(
+            libraries={"pint": {"type": "soft", "pypi": "Pint", "conda": "pint"}}
+        )
+        find_spec = checker.find_spec
+
+        def find_without_pint(name):
+            return None if name == "pint" else find_spec(name)
+
+        records = []
+        with depdigest.temporary_package_config(__name__, config):
+            for profile in ("user", "agent"):
+                manager, path = _capture_profile(smonitor, tmp_path / profile, profile)
+                capsys.readouterr()
+                correlation_id = f"backend-missing-{profile}"
+                with monkeypatch.context() as missing:
+                    missing.setattr(checker, "find_spec", find_without_pint)
+                    checker.is_installed.cache_clear()
+                    try:
+                        with smonitor.diagnostic_scope(
+                            smonitor.CapturePolicy(), safe_extra={"correlation_id": correlation_id}
+                        ):
+                            with pytest.raises(ImportError, match="pip install Pint"):
+                                convert_distance()
+                    finally:
+                        checker.is_installed.cache_clear()
+
+                console_output = capsys.readouterr().err
+                if profile == "user":
+                    assert "Required library 'Pint' not found." in console_output
+                    assert "pip install Pint" in console_output
+                    assert "conda install -c conda-forge pint" in console_output
+                else:
+                    assert not console_output
+
+                record = _diagnostic_attempt(
+                    path, MISSING_DEPENDENCY_CODE, correlation_id, profile=profile
+                )
+                assert record["source"] == "depdigest.error.missing_dependency"
+                assert record["extra"]["library"] == "Pint"
+                assert record["normalized"]["caller"] == "convert_distance"
+                assert "pip install Pint" in record["normalized"]["hint"]
+                records.append(record)
+
+                before_retry = len(manager.recent_events())
+                with smonitor.diagnostic_scope(
+                    smonitor.CapturePolicy(),
+                    safe_extra={"correlation_id": f"backend-ready-{profile}"},
+                ):
+                    assert convert_distance() == pytest.approx(10.0)
+                assert all(
+                    event["code"] != MISSING_DEPENDENCY_CODE
+                    for event in manager.recent_events()[before_retry:]
+                )
+
+        assert _profile_identity(records[0]) == _profile_identity(records[1])
 
 
 def test_collective_error_path_is_recorded_in_receptor_artifact(pytester, monkeypatch):
