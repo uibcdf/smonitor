@@ -127,14 +127,12 @@ const profileNote = profiling.querySelector('.profiling-note');
 const profileList = profiling.querySelector('.profiling-runs');
 const profileRow = document.getElementById('profiling-row').content.firstElementChild;
 const profilingCards = new WeakMap();
+let profilingRequest;
 
-function showProfiling(runs) {
-  const name = entrySelect.value;
+function showProfiling(runs, timingFor) {
   profileList.replaceChildren();
-  if (!name) return;
-
   const points = runs.map(run => {
-    const [p95, samples] = run.timings.get(name) ?? [null, null];
+    const [p95, samples] = timingFor(run) ?? [null, null];
     return {...run, p95, samples};
   });
   const baseline = points.find(point => point.reference)?.p95 ?? null;
@@ -160,35 +158,69 @@ function showProfiling(runs) {
   }
 }
 
+function profilingRun(card) {
+  let run = profilingCards.get(card);
+  if (!run) {
+    run = {
+      name: card.querySelector('h3').textContent,
+      href: card.querySelector('.run-actions a').getAttribute('href'),
+      reference: card.classList.contains('reference-run'),
+      timings: new Map(Object.entries(JSON.parse(card.dataset.timings ?? '{}'))),
+    };
+    profilingCards.set(card, run);
+  }
+  return run;
+}
+
+async function loadProfiling(cards, span) {
+  const revision = cards.dataset.revision;
+  const request = new AbortController();
+  profilingRequest = request;
+  try {
+    const response = await fetch('profiling?' + new URLSearchParams({span}), {
+      cache: 'no-store',
+      headers: {'If-Match': revision},
+      signal: request.signal,
+    });
+    if (response.status === 412 || request.signal.aborted) return;
+    if (!response.ok) throw new Error();
+    const values = new Map(Object.entries(await response.json()));
+    if (request.signal.aborted || revision !== cards.dataset.revision ||
+        cards !== document.querySelector('.saved-runs') || span !== entrySelect.value) return;
+    showProfiling(Array.from(cards.children, profilingRun), run => values.get(run.name));
+  } catch {
+    if (!request.signal.aborted) profileNote.textContent = refreshStatus.dataset.unavailable;
+  }
+}
+
 function updateProfiling() {
   const selected = entrySelect.value;
   const cards = document.querySelector('.saved-runs');
-  const names = new Set();
-  const runs = Array.from(cards.children, card => {
-    let run = profilingCards.get(card);
-    if (!run) {
-      const timings = new Map(Object.entries(JSON.parse(card.dataset.timings ?? '{}')));
-      run = {
-        name: card.querySelector('h3').textContent,
-        href: card.querySelector('.run-actions a').getAttribute('href'),
-        reference: card.classList.contains('reference-run'),
-        timings,
-        names: Array.from(timings).filter(([, [p95]]) => p95 !== null).map(([name]) => name),
-      };
-      profilingCards.set(card, run);
+  const live = cards.dataset.profilingSpans !== undefined;
+  const runs = live ? [] : Array.from(cards.children, profilingRun);
+  const names = new Set(live ? JSON.parse(cards.dataset.profilingSpans) : []);
+  for (const run of runs) {
+    for (const [name, [p95]] of run.timings) {
+      if (p95 !== null) names.add(name);
     }
-    for (const name of run.names) names.add(name);
-    return run;
-  });
+  }
   entrySelect.replaceChildren(new Option('Choose a function or span', ''));
   for (const name of Array.from(names).sort()) entrySelect.add(new Option(name, name));
   entrySelect.value = names.has(selected) ? selected : '';
   entrySelect.disabled = names.size === 0;
-  profileNote.textContent = cards.dataset.profilingHidden || (
+  const note = cards.dataset.profilingHidden || (
     names.size ? 'Compare matching workloads.' : 'No P95 samples in the saved runs.'
   );
-  entrySelect.onchange = () => showProfiling(runs);
-  showProfiling(runs);
+  entrySelect.onchange = () => {
+    profilingRequest?.abort();
+    profileList.replaceChildren();
+    profileNote.textContent = note;
+    const span = entrySelect.value;
+    if (!span) return;
+    if (live) loadProfiling(cards, span);
+    else showProfiling(runs, run => run.timings.get(span));
+  };
+  entrySelect.onchange();
 }
 
 profiling.hidden = false;
@@ -437,6 +469,7 @@ def _run_card(
     profiling_hidden,
     codes_hidden,
     policy_status=None,
+    embed_timings=True,
 ):
     metrics = "".join(
         f"<div><dt>{label}</dt><dd>{_html(value)}</dd></div>" for label, value in run.facts
@@ -456,7 +489,7 @@ def _run_card(
         codes = f' data-code-counts="{counts}"'
     timing_attr = (
         f' data-timings="{escape(json.dumps(run.timings, sort_keys=True), quote=True)}"'
-        if not profiling_hidden and run.timings
+        if embed_timings and not profiling_hidden and run.timings
         else ""
     )
     shared_attr = ' data-shared="true"' if run.shared else ""
@@ -510,6 +543,19 @@ def _policy_statuses(views, reference, redactions, policy):
     }
 
 
+def _profiling_spans(views, redactions):
+    if _hide_profiling_names(redactions):
+        return []
+    return sorted(
+        {
+            name
+            for run in views.values()
+            for name, (p95, _) in run.timings.items()
+            if p95 is not None
+        }
+    )
+
+
 def _index_update(views, name, reference, link, redactions, revision, *, profiling_policy=None):
     run = views[name]
     order = _export_order((name, run))
@@ -526,8 +572,15 @@ def _index_update(views, name, reference, link, redactions, revision, *, profili
         profiling_hidden=_hide_profiling_names(redactions),
         codes_hidden="code" in redactions.fields,
         policy_status=policy_status,
+        embed_timings=False,
     )
-    return {"revision": revision, "run": link[0], "position": position, "card": card}
+    return {
+        "revision": revision,
+        "run": link[0],
+        "position": position,
+        "card": card,
+        "spans": _profiling_spans(views, redactions),
+    }
 
 
 def _index_page(
@@ -542,6 +595,7 @@ def _index_page(
     profiling_policy=None,
 ):
     profiling_hidden = _hide_profiling_names(redactions)
+    live = bool(refresh_script)
     policy_statuses = _policy_statuses(views, reference, redactions, profiling_policy)
     cards = [
         _run_card(
@@ -552,12 +606,16 @@ def _index_page(
             profiling_hidden=profiling_hidden,
             codes_hidden="code" in redactions.fields,
             policy_status=policy_statuses.get(name),
+            embed_timings=not live,
         )
         for name, run in sorted(views.items(), key=_export_order, reverse=True)
     ]
     attributes = f' data-profiling-hidden="{_PROFILING_NAMES_HIDDEN}"' if profiling_hidden else ""
     if revision:
         attributes += f' data-revision="{escape(revision, quote=True)}"'
+    if live:
+        spans = escape(json.dumps(_profiling_spans(views, redactions)), quote=True)
+        attributes += f' data-profiling-spans="{spans}"'
     filters = _RUN_FILTERS.format(
         policy_filter=_POLICY_FILTER if profiling_policy is not None else ""
     )
@@ -575,7 +633,7 @@ def _index_page(
         content,
         style=_INDEX_STYLE + _PROFILING_STYLE,
         script=refresh_script + _FILTER_SCRIPT + _PROFILING_SCRIPT,
-        local_refresh=bool(refresh_script),
+        local_refresh=live,
     )
 
 

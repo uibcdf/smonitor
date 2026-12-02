@@ -235,6 +235,11 @@ its revision is unavailable, runs are added or removed, multiple runs or
 the reference change, or the combined redactions change. Unchanged polls
 return HTTP 304 with an empty body.
 
+The live index lists the available functions and spans. Select one under
+**Profiling history** to load its P95 values and sample counts for the
+current revision. Sentinel refreshes the selection when a checkpoint changes
+the index. Offline HTML includes the measurements for use from disk.
+
 ### Prepare a team snapshot
 
 Review the smaller JSON snapshot from a rich local bundle before sharing it.

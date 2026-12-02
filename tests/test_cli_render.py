@@ -954,6 +954,7 @@ def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch,
     )
     capture = _snapshot(monkeypatch, reports / reference, ["PRIVATE-W001"], [("demo.private", 5.0)])
     smonitor.get_manager().configure(profiling_hooks=[lambda: {"workload_id": "live-test"}])
+    smonitor.get_manager().record_timing("demo.second", 125.25)
     smonitor.get_manager().emit(
         "ERROR",
         "Invalid cutoff",
@@ -1027,11 +1028,23 @@ def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch,
         status, initial, revision = read(base)
         assert status == 200 and ref_page in initial and "refreshRuns" in initial
         assert "data-code-counts=" in initial and "PRIVATE-W001" in initial
-        assert "data-timings=" in initial and "demo.private" in initial
+        assert "data-timings=" not in initial
+        assert (
+            'data-profiling-spans="[&quot;demo.private&quot;, &quot;demo.second&quot;]"' in initial
+        )
+        assert "125.25" not in initial
         assert '<select id="run-policy">' in initial
         assert "Diagnostic guidance" not in initial
         assert revision is not None
         assert reads == [reference]
+        profile = base + "profiling?span=demo.private"
+        assert read("/profiling?span=demo.private", {"If-Match": revision})[0] == 404
+        assert read(profile)[0] == 412
+        assert read(profile + "&extra=1", {"If-Match": revision})[0] == 400
+        status, data, response_revision = read(profile, {"If-Match": revision})
+        assert status == 200 and response_revision == revision
+        assert json.loads(data) == {reference: [5.0, "1 / 1"]}
+        assert read(base + "profiling?span=unknown", {"If-Match": revision})[0] == 404
         guide.unlink()
         policy.unlink()
         reads_before_poll = len(reads)
@@ -1044,6 +1057,7 @@ def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch,
         staged.replace(sidecar)
         status, _, refreshed = read(base + "index.html", {"If-None-Match": revision})
         assert status == 200 and refreshed != revision and len(reads) == reads_before_poll + 1
+        assert read(profile, {"If-Match": revision})[0] == 412
 
         assert read("/index.html")[0] == 404
         assert read(base, {"Host": "unrelated.example"})[0] == 404
@@ -1079,6 +1093,8 @@ def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch,
         assert status == 200 and "compare-new.html" in updated and ref_page in updated
         assert "data-code-counts=" not in updated and "PRIVATE-W001" not in updated
         assert "data-timings=" not in updated and "demo.private" not in updated
+        status, hidden, _ = read(profile, {"If-Match": masked_revision})
+        assert status == 404 and "demo.private" not in hidden and "5.0" not in hidden
         assert 'data-policy-status="insufficient_evidence"' in updated
         unrelated = _snapshot(monkeypatch, reports / "unrelated", [], []) / "bundle.json"
         assert read(base + "index.html")[0] == 200

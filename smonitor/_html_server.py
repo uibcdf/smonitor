@@ -14,7 +14,7 @@ from secrets import token_urlsafe
 from threading import Lock
 from time import time_ns
 from typing import NamedTuple
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote
 
 from ._bundle_input import _Redactions
 from ._diagnostics import BundleRenderError
@@ -28,6 +28,7 @@ from ._html_index import (
     _read_index_run,
     _run_links,
 )
+from ._profiling_comparison import _hide_profiling_names
 from ._profiling_policy import _load_policy
 from ._sentinel_receive import (
     _DAY_NS,
@@ -63,6 +64,7 @@ function applyRunUpdate(current, update) {
   old.remove();
   current.insertBefore(replacement, current.children[update.position] ?? null);
   current.dataset.revision = update.revision;
+  current.dataset.profilingSpans = JSON.stringify(update.spans);
   return true;
 }
 
@@ -178,6 +180,10 @@ def _history_redactions(entries):
     for _, _, policy in entries.values():
         redactions = redactions.combine(policy)
     return redactions
+
+
+def _history_revision(stamps):
+    return f'"{sha256(json.dumps(stamps).encode("ascii")).hexdigest()}"'
 
 
 def _changed_index_run(stamps, previous, reference, redactions):
@@ -318,6 +324,9 @@ def serve_history(
                 if path in {"", "index.html", "index-update"}:
                     self._index(incremental=path == "index-update")
                     return
+                if path == "profiling" or path.startswith("profiling?"):
+                    self._profile(path.partition("?")[2])
+                    return
                 view = self._view(path)
             except BundleRenderError as error:
                 self._reply(HTTPStatus.SERVICE_UNAVAILABLE, _diagnostic(error))
@@ -396,7 +405,7 @@ def serve_history(
         def _index_data(self):
             with index_lock:
                 inputs, stamps = inventory()
-                revision = f'"{sha256(json.dumps(stamps).encode("ascii")).hexdigest()}"'
+                revision = _history_revision(stamps)
                 base = self.headers.get("If-None-Match")
                 if base == revision:
                     return revision, stamps, None, None
@@ -454,6 +463,42 @@ def serve_history(
                 profiling_policy=profiling_policy,
             )
             return "text/html", page
+
+        def _profile(self, query):
+            try:
+                options = parse_qs(query, strict_parsing=True, max_num_fields=1, errors="strict")
+                (span,) = options["span"]
+            except (KeyError, ValueError):
+                self._reply(HTTPStatus.BAD_REQUEST, HTTPStatus.BAD_REQUEST.phrase)
+                return
+
+            with index_lock:
+                inputs, stamps = inventory()
+                revision = _history_revision(stamps)
+                entries = (
+                    refresh_cache(inputs, stamps)
+                    if self.headers.get("If-Match") == revision
+                    else None
+                )
+            if entries is None:
+                self._reply(HTTPStatus.PRECONDITION_FAILED, revision=revision)
+                return
+            if _hide_profiling_names(_history_redactions(entries)):
+                self._reply(HTTPStatus.NOT_FOUND, HTTPStatus.NOT_FOUND.phrase)
+                return
+            values = {
+                name: run.timings[span]
+                for name, (_, run, _) in entries.items()
+                if span in run.timings
+            }
+            if not any(p95 is not None for p95, _ in values.values()):
+                self._reply(HTTPStatus.NOT_FOUND, HTTPStatus.NOT_FOUND.phrase)
+                return
+            payload = json.dumps(values, ensure_ascii=False)
+            if inventory()[1] != stamps:
+                self._reply(HTTPStatus.PRECONDITION_FAILED)
+                return
+            self._reply(HTTPStatus.OK, payload, "application/json", revision=revision)
 
         def _links(self, views, current_reference):
             return _run_links(((name, quote(name, safe="")) for name in views), current_reference)

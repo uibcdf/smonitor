@@ -172,7 +172,9 @@ def test_index_update_returns_one_card_and_falls_back_for_global_changes(team_hi
         updated = json.loads(_SNAPSHOT)
         updated["generated_at"] = "2026-01-01T00:00:00+00:00"
         updated["report"]["errors_total"] = 2
-        updated["report"]["timings"] = {"demo.span": {"p95_ms": 12.5, "sample_count": 24}}
+        updated["report"]["timings"] = {
+            "demo.span": {"p95_ms": 12.5, "sample_count": 24, "count": 25}
+        }
         assert _upload(request, "current", 2, body=json.dumps(updated).encode())[0] == 204
         status, body, headers = refresh(first)
         assert status == 200 and headers["Content-Type"].startswith("application/json")
@@ -180,7 +182,12 @@ def test_index_update_returns_one_card_and_falls_back_for_global_changes(team_hi
         update = json.loads(body)
         assert update["revision"] == after and after != first
         assert update["run"] == "run-run-current.html" and update["position"] == 0
-        assert "<dt>Errors</dt><dd>2</dd>" in update["card"] and "demo.span" in update["card"]
+        assert "<dt>Errors</dt><dd>2</dd>" in update["card"] and "data-timings=" not in body
+        assert update["spans"] == ["demo.span"]
+        status, timing, _ = request(
+            "GET", _READER + "profiling?span=demo.span", headers={"If-Match": after}
+        )
+        assert status == 200 and json.loads(timing) == {"run-current": [12.5, "24 / 25"]}
         assert "run-run-other.html" not in body and "run-run-reference.html" not in body
         status, full, headers = request("GET", _READER)
         assert status == 200 and headers["ETag"] == after and update["card"] in full
