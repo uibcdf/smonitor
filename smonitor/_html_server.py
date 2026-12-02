@@ -21,7 +21,7 @@ from ._diagnostics import BundleRenderError
 from ._html_index import (
     _compare_page,
     _details_page,
-    _history_inputs,
+    _history_bundles,
     _index_page,
     _index_update,
     _read_history,
@@ -125,8 +125,7 @@ class _FileStamp(NamedTuple):
     ctime_ns: int
 
 
-def _file_stamp(path):
-    metadata = path.stat()
+def _file_stamp(metadata):
     return _FileStamp(
         metadata.st_dev,
         metadata.st_ino,
@@ -136,23 +135,24 @@ def _file_stamp(path):
     )
 
 
-def _history_stamps(inputs, include_event_files):
+def _history_inventory(directory, reference, include_event_files, *, allow_incomplete=False):
+    bundles = _history_bundles(directory, reference, allow_incomplete=allow_incomplete)
+    inputs = {}
     stamps = {}
-    for name, bundle in sorted(inputs.items()):
-        try:
-            stamp = _file_stamp(bundle)
-            events = None
-            if include_event_files:
-                try:
-                    events = _file_stamp(bundle.with_name("events.jsonl"))
-                except FileNotFoundError:
-                    pass
-        except OSError as error:
-            raise BundleRenderError(
-                "SMONITOR-BUNDLE-HISTORY-RUN-INVALID", run=repr(name)
-            ) from error
-        stamps[name] = (stamp, events)
-    return stamps
+    for name, (bundle, metadata) in sorted(bundles.items()):
+        events = None
+        if include_event_files:
+            try:
+                events = _file_stamp(bundle.with_name("events.jsonl").stat())
+            except FileNotFoundError:
+                pass
+            except OSError as error:
+                raise BundleRenderError(
+                    "SMONITOR-BUNDLE-HISTORY-RUN-INVALID", run=repr(name)
+                ) from error
+        inputs[name] = bundle
+        stamps[name] = (_file_stamp(metadata), events)
+    return inputs, stamps
 
 
 def _index_cache(
@@ -246,10 +246,12 @@ def serve_history(
             raise BundleRenderError("SMONITOR-BUNDLE-HISTORY-SERVE") from error
 
     def inventory():
-        inputs = _history_inputs(
-            directory, reference, allow_incomplete=receiving or visible_days is not None
+        inputs, stamps = _history_inventory(
+            directory,
+            reference,
+            include_event_files,
+            allow_incomplete=receiving or visible_days is not None,
         )
-        stamps = _history_stamps(inputs, include_event_files)
         if visible_days is not None:
             cutoff = time_ns() - visible_days * _DAY_NS
             stamps = {name: stamp for name, stamp in stamps.items() if stamp[0].mtime_ns >= cutoff}

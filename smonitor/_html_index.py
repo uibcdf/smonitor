@@ -6,7 +6,10 @@ import json
 from contextlib import ExitStack
 from dataclasses import dataclass
 from html import escape
+from os import scandir, stat
+from os.path import join
 from pathlib import Path
+from stat import S_ISREG
 
 from ._bundle_input import _bundle_summary, _load_inputs, _mapping, _Redactions
 from ._diagnostics import BundleRenderError
@@ -334,20 +337,38 @@ updateRunFilters();
 """
 
 
-def _history_inputs(directory, reference, *, allow_incomplete=False):
+def _history_bundles(directory, reference, *, allow_incomplete=False):
+    """Find saved bundles and retain the file metadata used to identify them."""
+    bundles = {}
     try:
-        inputs = {}
-        for folder in Path(directory).iterdir():
-            bundle = folder / "bundle.json"
-            if folder.is_dir() and bundle.is_file():
-                inputs[folder.name] = bundle
+        with scandir(Path(directory)) as folders:
+            for folder in folders:
+                try:
+                    is_directory = folder.is_dir()
+                except OSError:
+                    is_directory = Path(folder.path).is_dir()
+                if not is_directory:
+                    continue
+                path = join(folder.path, "bundle.json")
+                try:
+                    metadata = stat(path)
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                except OSError:
+                    # Keep pathlib's handling of other lookup errors across Python versions.
+                    if Path(path).is_file():
+                        raise
+                    continue
+                if S_ISREG(metadata.st_mode):
+                    bundles[folder.name] = (Path(path), metadata)
     except OSError as error:
         raise BundleRenderError("SMONITOR-BUNDLE-HISTORY-INVALID") from error
-    if not inputs and not allow_incomplete:
-        raise BundleRenderError("SMONITOR-BUNDLE-HISTORY-INVALID")
-    if reference not in inputs and not allow_incomplete:
-        raise BundleRenderError("SMONITOR-BUNDLE-HISTORY-REFERENCE")
-    return inputs
+    if not allow_incomplete:
+        if not bundles:
+            raise BundleRenderError("SMONITOR-BUNDLE-HISTORY-INVALID")
+        if reference not in bundles:
+            raise BundleRenderError("SMONITOR-BUNDLE-HISTORY-REFERENCE")
+    return bundles
 
 
 def _read_run(name, path, include_event_files, *, require_receipt=False):
@@ -666,9 +687,9 @@ def render_history(
     """Create an offline HTML index with one reference for all run comparisons."""
     guidance = _load_guidance(guidance_path)
     policy = _load_policy(profiling_policy_path)
-    views, redactions = _read_history(
-        _history_inputs(directory, reference), include_event_files, guidance=guidance
-    )
+    bundles = _history_bundles(directory, reference)
+    inputs = {name: path for name, (path, _) in bundles.items()}
+    views, redactions = _read_history(inputs, include_event_files, guidance=guidance)
     destination = Path(output_dir)
     try:
         destination.mkdir(parents=True)

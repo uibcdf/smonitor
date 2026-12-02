@@ -714,6 +714,33 @@ def test_history_links_reference_regression_and_correction(tmp_path, monkeypatch
     assert "DEMO-NEW" in (relocated / "run-2.html").read_text(encoding="utf-8")
 
 
+def test_history_keeps_linked_runs_and_skips_unresolvable_links(tmp_path, monkeypatch):
+    capture = _snapshot(monkeypatch, tmp_path / "capture", [], [])
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    for name in ("linked-bundle", "missing-bundle", "bundle-loop"):
+        (reports / name).mkdir()
+    try:
+        (reports / "linked-directory").symlink_to(capture, target_is_directory=True)
+        (reports / "linked-bundle" / "bundle.json").symlink_to(capture / "bundle.json")
+        (reports / "missing-bundle" / "bundle.json").symlink_to(tmp_path / "missing")
+        (reports / "directory-loop").symlink_to("directory-loop", target_is_directory=True)
+        (reports / "bundle-loop" / "bundle.json").symlink_to("bundle.json")
+    except OSError:
+        pytest.skip("symlinks unavailable")
+
+    output = tmp_path / "html"
+    assert _run_history(monkeypatch, reports, "linked-directory", output) == 0
+    index = (output / "index.html").read_text(encoding="utf-8")
+    assert "<h3>linked-directory</h3>" in index and "<h3>linked-bundle</h3>" in index
+    assert {file.name for file in output.iterdir()} == {
+        "index.html",
+        "run-1.html",
+        "run-2.html",
+        "compare-2.html",
+    }
+
+
 def test_history_event_file_opt_in_preserves_inline_rows(tmp_path, monkeypatch):
     reports = tmp_path / "reports"
     _snapshot(monkeypatch, reports / "reference", ["DEMO-W001"], [])
