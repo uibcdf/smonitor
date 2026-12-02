@@ -135,8 +135,11 @@ def test_visibility_window_expires_reference_links_without_rewriting_receipts(
         assert request("GET", _READER, headers={"If-None-Match": etag})[0] == 304
 
         now[0] += 2_000_000_000
-        status, page, headers = request("GET", _READER, headers={"If-None-Match": etag})
+        status, page, headers = request(
+            "GET", _READER + "index-update", headers={"If-None-Match": etag}
+        )
         assert status == 200 and headers["ETag"] != etag
+        assert headers["Content-Type"].startswith("text/html")
         assert "Reference run unavailable" in page and "run-run-current.html" in page
         assert "run-run-reference.html" not in page and "compare-run-current.html" not in page
         assert request("GET", _READER + "run-run-reference.html")[0] == 404
@@ -148,6 +151,71 @@ def test_visibility_window_expires_reference_links_without_rewriting_receipts(
         assert _upload(request, "reference", 2)[0] == 204
         assert request("GET", _READER + "run-run-reference.html")[0] == 200
         assert request("GET", _READER + "compare-run-current.html")[0] == 200
+
+
+def test_index_update_returns_one_card_and_falls_back_for_global_changes(team_history, monkeypatch):
+    inbox, serve = team_history
+    with serve() as (request, _):
+        for name in ("reference", "current", "other"):
+            assert _upload(request, name)[0] == 204
+        status, _, headers = request("GET", _READER)
+        assert status == 200
+        first = headers["ETag"]
+        path = _READER + "index-update"
+
+        def refresh(revision):
+            return request("GET", path, headers={"If-None-Match": revision})
+
+        assert refresh(first)[:2] == (304, "")
+        assert request("GET", "/index-update")[0] == 404
+
+        updated = json.loads(_SNAPSHOT)
+        updated["generated_at"] = "2026-01-01T00:00:00+00:00"
+        updated["report"]["errors_total"] = 2
+        updated["report"]["timings"] = {"demo.span": {"p95_ms": 12.5, "sample_count": 24}}
+        assert _upload(request, "current", 2, body=json.dumps(updated).encode())[0] == 204
+        status, body, headers = refresh(first)
+        assert status == 200 and headers["Content-Type"].startswith("application/json")
+        after = headers["ETag"]
+        update = json.loads(body)
+        assert update["revision"] == after and after != first
+        assert update["run"] == "run-run-current.html" and update["position"] == 0
+        assert "<dt>Errors</dt><dd>2</dd>" in update["card"] and "demo.span" in update["card"]
+        assert "run-run-other.html" not in body and "run-run-reference.html" not in body
+        status, full, headers = request("GET", _READER)
+        assert status == 200 and headers["ETag"] == after and update["card"] in full
+        assert refresh(after)[:2] == (304, "")
+
+        # A changed reference can affect profiling policy results on every card.
+        assert _upload(request, "reference", 2, body=json.dumps(updated).encode())[0] == 204
+        status, body, headers = refresh(after)
+        assert status == 200 and headers["Content-Type"].startswith("text/html")
+        assert "run-run-other.html" in body
+        reference_changed = headers["ETag"]
+        assert refresh(first)[2]["Content-Type"].startswith("text/html")
+
+        redacted = json.loads(_SNAPSHOT)
+        redacted["redactions"]["redact_fields"] = ["code"]
+        redacted["report"].pop("events_by_code")
+        assert _upload(request, "current", 3)[0] == 204
+        render_update = _html_server._index_update
+
+        def publish_redaction(*args, **kwargs):
+            result = render_update(*args, **kwargs)
+            assert _upload(request, "other", 2, body=json.dumps(redacted).encode())[0] == 204
+            return result
+
+        monkeypatch.setattr(_html_server, "_index_update", publish_redaction)
+        status, body, headers = refresh(reference_changed)
+        assert status == 200 and headers["Content-Type"].startswith("text/html")
+        assert "DEMO-E001" not in body and "data-code-counts=" not in body
+
+        # An unvalidated replacement must not produce a usable update.
+        receipt = inbox / "run-other" / "bundle.json"
+        receipt.write_text('{"unpublished": "private-marker"}', encoding="utf-8")
+        status, body, _ = refresh(headers["ETag"])
+        assert status == 503 and "SMONITOR-BUNDLE-TEAM-RECEIPT" in body
+        assert "private-marker" not in body
 
 
 def test_team_writer_namespaces_and_revocation(team_history, tmp_path):

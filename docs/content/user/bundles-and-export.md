@@ -228,6 +228,13 @@ renders reports from saved bundles. Keep that URL private. Pass a port after
 `--serve` to choose it explicitly. Stop the server with Ctrl+C. The offline
 `--out` mode remains available when you need files to open or transfer later.
 
+When one existing run changes, the browser can replace just its card and
+refresh the filters and profiling view. Sentinel keeps two recently served
+index revisions for this update. The browser receives the full index when
+its revision is unavailable, runs are added or removed, multiple runs or
+the reference change, or the combined redactions change. Unchanged polls
+return HTTP 304 with an empty body.
+
 ### Prepare a team snapshot
 
 Review the smaller JSON snapshot from a rich local bundle before sharing it.

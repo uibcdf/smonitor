@@ -23,6 +23,7 @@ from ._html_index import (
     _details_page,
     _history_inputs,
     _index_page,
+    _index_update,
     _read_history,
     _read_index_run,
     _run_links,
@@ -50,12 +51,27 @@ _RECEIVE_STATUS = {
 _REFRESH_SCRIPT = """
 const refreshStatus = document.getElementById('refresh-status');
 
+function applyRunUpdate(current, update) {
+  const old = Array.from(current.children).find(card =>
+    card.querySelector('.run-actions a').getAttribute('href') === update.run);
+  if (!old || !Number.isInteger(update.position) ||
+      update.position < 0 || update.position >= current.children.length) return false;
+  const template = document.createElement('template');
+  template.innerHTML = update.card;
+  const replacement = template.content.firstElementChild;
+  if (template.content.childElementCount !== 1 || !replacement.matches('li.saved-run')) return false;
+  old.remove();
+  current.insertBefore(replacement, current.children[update.position] ?? null);
+  current.dataset.revision = update.revision;
+  return true;
+}
+
 async function refreshRuns() {
   try {
     if (document.hidden) return;
     const current = document.querySelector('.saved-runs');
     if (current.contains(document.activeElement) || profileList.contains(document.activeElement)) return;
-    const response = await fetch('index.html', {
+    const response = await fetch('index-update', {
       cache: 'no-store',
       headers: {'If-None-Match': current.dataset.revision},
     });
@@ -68,12 +84,18 @@ async function refreshRuns() {
       refreshStatus.textContent = body;
       return;
     }
-    const documentUpdate = new DOMParser().parseFromString(body, 'text/html');
-    const next = documentUpdate.querySelector('.saved-runs');
     const focus = document.activeElement;
     if (!current.contains(focus) && !profileList.contains(focus)) {
-      current.replaceWith(next);
-      document.querySelector('main > header p').textContent = documentUpdate.querySelector('main > header p').textContent;
+      if (response.headers.get('Content-Type')?.startsWith('application/json')) {
+        if (!applyRunUpdate(current, JSON.parse(body))) {
+          current.dataset.revision = '';
+          return;
+        }
+      } else {
+        const documentUpdate = new DOMParser().parseFromString(body, 'text/html');
+        current.replaceWith(documentUpdate.querySelector('.saved-runs'));
+        document.querySelector('main > header p').textContent = documentUpdate.querySelector('main > header p').textContent;
+      }
       updateRunFilters();
       updateProfiling();
     }
@@ -158,6 +180,18 @@ def _history_redactions(entries):
     return redactions
 
 
+def _changed_index_run(stamps, previous, reference, redactions):
+    if previous is None:
+        return None
+    old_stamps, old_redactions = previous
+    if stamps.keys() != old_stamps.keys() or redactions != old_redactions:
+        return None
+    changed = [name for name, stamp in stamps.items() if stamp != old_stamps[name]]
+    if len(changed) == 1 and changed[0] != reference:
+        return changed[0]
+    return None
+
+
 def _writer_credentials(path):
     try:
         entries = _decode_json(_read_bytes(Path(path), 16 * 1024))
@@ -226,6 +260,7 @@ def serve_history(
         profiling_policy=profiling_policy,
     )
     index_lock = Lock()
+    revisions = {}
     prefix = f"/{token_urlsafe(24)}/"
     unavailable = escape(
         _diagnostic(BundleRenderError("SMONITOR-BUNDLE-HISTORY-SERVE")), quote=True
@@ -280,8 +315,8 @@ def serve_history(
                 return
             try:
                 path = self.path.removeprefix(prefix)
-                if path in {"", "index.html"}:
-                    self._index()
+                if path in {"", "index.html", "index-update"}:
+                    self._index(incremental=path == "index-update")
                     return
                 view = self._view(path)
             except BundleRenderError as error:
@@ -362,18 +397,51 @@ def serve_history(
             with index_lock:
                 inputs, stamps = inventory()
                 revision = f'"{sha256(json.dumps(stamps).encode("ascii")).hexdigest()}"'
-                if self.headers.get("If-None-Match") == revision:
-                    return revision, None
-                return revision, refresh_cache(inputs, stamps)
+                base = self.headers.get("If-None-Match")
+                if base == revision:
+                    return revision, stamps, None, None
+                return revision, stamps, refresh_cache(inputs, stamps), revisions.get(base)
 
-        def _index(self):
-            revision, entries = self._index_data()
-            if entries is None:
-                self._reply(HTTPStatus.NOT_MODIFIED, revision=revision)
+        def _index(self, *, incremental):
+            for _ in range(2):
+                revision, stamps, entries, previous = self._index_data()
+                if entries is None:
+                    self._reply(HTTPStatus.NOT_MODIFIED, revision=revision)
+                    return
+                redactions = _history_redactions(entries)
+                changed = (
+                    _changed_index_run(stamps, previous, reference, redactions)
+                    if incremental
+                    else None
+                )
+                content_type, body = self._index_body(entries, redactions, revision, changed)
+                with index_lock:
+                    if inventory()[1] != stamps:
+                        continue
+                    # Keep the current and previous served revisions for concurrent readers.
+                    revisions.pop(revision, None)
+                    revisions[revision] = (stamps, redactions)
+                    if len(revisions) > 2:
+                        del revisions[next(iter(revisions))]
+                self._reply(HTTPStatus.OK, body, content_type, revision=revision)
                 return
+            raise BundleRenderError("SMONITOR-BUNDLE-HISTORY-SERVE")
+
+        def _index_body(self, entries, redactions, revision, changed):
             views = {name: run for name, (_, run, _) in entries.items()}
-            redactions = _history_redactions(entries)
             current_reference = reference if reference in views else None
+            if changed is not None:
+                link = self._links((changed,), current_reference)[changed]
+                update = _index_update(
+                    views,
+                    changed,
+                    current_reference,
+                    link,
+                    redactions,
+                    revision,
+                    profiling_policy=profiling_policy,
+                )
+                return "application/json", json.dumps(update, ensure_ascii=False)
             links = self._links(views, current_reference)
             page = _index_page(
                 views,
@@ -385,7 +453,7 @@ def serve_history(
                 revision=revision,
                 profiling_policy=profiling_policy,
             )
-            self._reply(HTTPStatus.OK, page, "text/html", revision=revision)
+            return "text/html", page
 
         def _links(self, views, current_reference):
             return _run_links(((name, quote(name, safe="")) for name in views), current_reference)

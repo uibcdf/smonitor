@@ -126,6 +126,7 @@ const entrySelect = document.getElementById('profiling-entry');
 const profileNote = profiling.querySelector('.profiling-note');
 const profileList = profiling.querySelector('.profiling-runs');
 const profileRow = document.getElementById('profiling-row').content.firstElementChild;
+const profilingCards = new WeakMap();
 
 function showProfiling(runs) {
   const name = entrySelect.value;
@@ -164,16 +165,20 @@ function updateProfiling() {
   const cards = document.querySelector('.saved-runs');
   const names = new Set();
   const runs = Array.from(cards.children, card => {
-    const timings = new Map(Object.entries(JSON.parse(card.dataset.timings ?? '{}')));
-    for (const [name, [p95]] of timings) {
-      if (p95 !== null) names.add(name);
+    let run = profilingCards.get(card);
+    if (!run) {
+      const timings = new Map(Object.entries(JSON.parse(card.dataset.timings ?? '{}')));
+      run = {
+        name: card.querySelector('h3').textContent,
+        href: card.querySelector('.run-actions a').getAttribute('href'),
+        reference: card.classList.contains('reference-run'),
+        timings,
+        names: Array.from(timings).filter(([, [p95]]) => p95 !== null).map(([name]) => name),
+      };
+      profilingCards.set(card, run);
     }
-    return {
-      name: card.querySelector('h3').textContent,
-      href: card.querySelector('.run-actions a').getAttribute('href'),
-      reference: card.classList.contains('reference-run'),
-      timings,
-    };
+    for (const name of run.names) names.add(name);
+    return run;
   });
   entrySelect.replaceChildren(new Option('Choose a function or span', ''));
   for (const name of Array.from(names).sort()) entrySelect.add(new Option(name, name));
@@ -503,6 +508,26 @@ def _policy_statuses(views, reference, redactions, policy):
         for name, run in views.items()
         if name != reference
     }
+
+
+def _index_update(views, name, reference, link, redactions, revision, *, profiling_policy=None):
+    run = views[name]
+    order = _export_order((name, run))
+    position = sum(_export_order(item) > order for item in views.items())
+    compared = {name: run}
+    if reference is not None:
+        compared[reference] = views[reference]
+    policy_status = _policy_statuses(compared, reference, redactions, profiling_policy).get(name)
+    card = _run_card(
+        name,
+        run,
+        *link,
+        reference=reference,
+        profiling_hidden=_hide_profiling_names(redactions),
+        codes_hidden="code" in redactions.fields,
+        policy_status=policy_status,
+    )
+    return {"revision": revision, "run": link[0], "position": position, "card": card}
 
 
 def _index_page(
