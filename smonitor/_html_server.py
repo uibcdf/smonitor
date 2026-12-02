@@ -151,6 +151,13 @@ def _index_cache(
     return cache
 
 
+def _history_redactions(entries):
+    redactions = _Redactions((), False, False)
+    for _, _, policy in entries.values():
+        redactions = redactions.combine(policy)
+    return redactions
+
+
 def _writer_credentials(path):
     try:
         entries = _decode_json(_read_bytes(Path(path), 16 * 1024))
@@ -224,6 +231,18 @@ def serve_history(
         _diagnostic(BundleRenderError("SMONITOR-BUNDLE-HISTORY-SERVE")), quote=True
     )
     status = f'<p id="refresh-status" role="status" data-unavailable="{unavailable}"></p>'
+
+    def refresh_cache(inputs, stamps):
+        nonlocal cached
+        cached = _index_cache(
+            inputs,
+            stamps,
+            cached,
+            include_event_files,
+            require_receipt=receiving,
+            profiling_policy=profiling_policy,
+        )
+        return cached
 
     class HistoryHandler(BaseHTTPRequestHandler):
         timeout = 5
@@ -340,32 +359,20 @@ def serve_history(
                 self._reply(HTTPStatus.NO_CONTENT)
 
         def _index_data(self):
-            nonlocal cached
             with index_lock:
                 inputs, stamps = inventory()
                 revision = f'"{sha256(json.dumps(stamps).encode("ascii")).hexdigest()}"'
                 if self.headers.get("If-None-Match") == revision:
                     return revision, None
-                cached = _index_cache(
-                    inputs,
-                    stamps,
-                    cached,
-                    include_event_files,
-                    require_receipt=receiving,
-                    profiling_policy=profiling_policy,
-                )
-                return revision, cached
+                return revision, refresh_cache(inputs, stamps)
 
         def _index(self):
             revision, entries = self._index_data()
             if entries is None:
                 self._reply(HTTPStatus.NOT_MODIFIED, revision=revision)
                 return
-            views = {}
-            redactions = _Redactions((), False, False)
-            for name, (_, run, policy) in entries.items():
-                views[name] = run
-                redactions = redactions.combine(policy)
+            views = {name: run for name, (_, run, _) in entries.items()}
+            redactions = _history_redactions(entries)
             current_reference = reference if reference in views else None
             links = self._links(views, current_reference)
             page = _index_page(
@@ -384,31 +391,50 @@ def serve_history(
             return _run_links(((name, quote(name, safe="")) for name in views), current_reference)
 
         def _view(self, path):
-            inputs, _ = inventory()
-            current_reference = reference if reference in inputs else None
-            for name, (details_file, comparison_file) in self._links(
-                inputs, current_reference
-            ).items():
-                if path in {details_file, comparison_file}:
-                    details = path == details_file
-                    views, redactions = _read_history(
-                        inputs,
-                        include_event_files,
-                        require_receipt=receiving,
-                        guidance=guidance,
-                        selected_runs={name} if details else {name, current_reference},
-                    )
-                    if details:
-                        return _details_page(name, views[name], comparison_file)
-                    return _compare_page(
-                        name,
-                        current_reference,
-                        views,
-                        redactions,
-                        details_file,
-                        profiling_policy=profiling_policy,
-                    )
-            return None
+            for _ in range(2):
+                result = self._read_view(path)
+                if result is None:
+                    return None
+                stamps, page = result
+                # A writer can publish stricter redactions while this page is rendered.
+                if inventory()[1] == stamps:
+                    return page
+            raise BundleRenderError("SMONITOR-BUNDLE-HISTORY-SERVE")
+
+        def _read_view(self, path):
+            with index_lock:
+                inputs, stamps = inventory()
+                current_reference = reference if reference in inputs else None
+                for name, (details_file, comparison_file) in self._links(
+                    inputs, current_reference
+                ).items():
+                    if path in {details_file, comparison_file}:
+                        entries = refresh_cache(inputs, stamps)
+                        break
+                else:
+                    return None
+
+            selected = {name: inputs[name]}
+            details = path == details_file
+            if not details:
+                selected[current_reference] = inputs[current_reference]
+            views, redactions = _read_history(
+                selected,
+                include_event_files,
+                require_receipt=receiving,
+                guidance=guidance,
+                redactions=_history_redactions(entries),
+            )
+            if details:
+                return stamps, _details_page(name, views[name], comparison_file)
+            return stamps, _compare_page(
+                name,
+                current_reference,
+                views,
+                redactions,
+                details_file,
+                profiling_policy=profiling_policy,
+            )
 
     try:
         with ThreadingHTTPServer(("127.0.0.1", port), HistoryHandler) as server:

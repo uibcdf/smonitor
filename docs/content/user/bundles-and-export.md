@@ -196,7 +196,12 @@ when the index refreshes.
 
 While the bundles stay the same, an index refresh only checks file metadata.
 When a bundle changes, the live index reloads that file and reuses validated
-summaries for the other runs. To update a run from an instrumented workflow,
+summaries for the other runs. Run details and comparisons reuse the validated
+redaction policies for unchanged bundles. They read the event rows of the
+runs they show and apply the combined redactions from the whole history.
+If the history changes during rendering, Sentinel retries the view once.
+
+To update a run from an instrumented workflow,
 export a complete `bundle.json` at each checkpoint.
 
 ```python

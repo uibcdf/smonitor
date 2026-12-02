@@ -936,7 +936,7 @@ def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch,
     from queue import Queue
     from threading import Thread
 
-    from smonitor import _html_server
+    from smonitor import _html_index, _html_server
 
     guide, rule = guidance_file
     reports = tmp_path / "reports"
@@ -964,11 +964,21 @@ def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch,
     write_bundle(capture, force=True)
     ready = Queue()
     reads = []
+    bundle_reads = []
+    after_bundle_read = None
     read_run = _html_server._read_index_run
+    read_bundle = _html_index._read_run
 
     def track_reads(name, path, include_event_files, **options):
         reads.append(name)
         return read_run(name, path, include_event_files, **options)
+
+    def track_bundle_reads(name, path, include_event_files, **options):
+        bundle_reads.append(name)
+        capture = read_bundle(name, path, include_event_files, **options)
+        if after_bundle_read is not None:
+            after_bundle_read(name)
+        return capture
 
     class TestServer(_html_server.ThreadingHTTPServer):
         def serve_forever(self):
@@ -978,6 +988,7 @@ def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch,
     monkeypatch.setattr(_html_server, "ThreadingHTTPServer", TestServer)
     monkeypatch.setattr(_html_server, "token_urlsafe", lambda size: "test-session")
     monkeypatch.setattr(_html_server, "_read_index_run", track_reads)
+    monkeypatch.setattr(_html_index, "_read_run", track_bundle_reads)
     monkeypatch.setattr(
         sys,
         "argv",
@@ -1056,17 +1067,29 @@ def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch,
         status, error, _ = read(base + "index.html", {"If-None-Match": refreshed})
         assert status == 503 and "SMONITOR-BUNDLE-HISTORY-RUN-INVALID" in error
         assert "private payload" not in error
+        status, error, _ = read(base + ref_page)
+        assert status == 503 and "SMONITOR-BUNDLE-HISTORY-RUN-INVALID" in error
+        assert "private payload" not in error and "PRIVATE-W001" not in error
 
         valid.write_bytes(payload)
+        # Opening a detail directly must pick up the unrelated run's redactions.
+        status, masked, _ = read(base + ref_page)
+        assert status == 200 and "PRIVATE-W001" not in masked
         status, updated, masked_revision = read(base + "index.html", {"If-None-Match": refreshed})
         assert status == 200 and "compare-new.html" in updated and ref_page in updated
         assert "data-code-counts=" not in updated and "PRIVATE-W001" not in updated
         assert "data-timings=" not in updated and "demo.private" not in updated
         assert 'data-policy-status="insufficient_evidence"' in updated
-        assert reads == [reference, reference, "new", "new"]
-        for page in (ref_page, "compare-new.html"):
+        unrelated = _snapshot(monkeypatch, reports / "unrelated", [], []) / "bundle.json"
+        assert read(base + "index.html")[0] == 200
+        for page, expected_reads in (
+            (ref_page, [reference]),
+            ("compare-new.html", [reference, "new"]),
+        ):
+            bundle_reads.clear()
             status, content, _ = read(base + page)
             assert status == 200
+            assert bundle_reads == expected_reads
             assert "PRIVATE-W001" not in content and "demo.private" not in content
             assert "Diagnostic guidance" not in content
             if page == "compare-new.html":
@@ -1077,12 +1100,26 @@ def test_live_history_refreshes_with_stable_private_links(tmp_path, monkeypatch,
                     in content
                 )
 
+        assert reads == [reference, reference, "new", "new", "new", "unrelated"]
         valid.unlink()
         status, restored, _ = read(base + "index.html", {"If-None-Match": masked_revision})
         assert status == 200 and "PRIVATE-W001" in restored and "demo.private" in restored
         assert "compare-new.html" not in restored
-        assert reads == [reference, reference, "new", "new"]
+        assert reads == [reference, reference, "new", "new", "new", "unrelated"]
         assert escape(rule["action"]) in read(base + ref_page)[1]
+
+        def publish_redaction(name):
+            nonlocal after_bundle_read
+            assert name == reference
+            after_bundle_read = None
+            staged = unrelated.with_name("staged.json")
+            staged.write_bytes(payload)
+            staged.replace(unrelated)
+
+        after_bundle_read = publish_redaction
+        status, changed_during_read, _ = read(base + ref_page)
+        assert status == 200 and "PRIVATE-W001" not in changed_during_read
+        assert escape(rule["action"]) not in changed_during_read
     finally:
         server.shutdown()
         runner.join(timeout=5)

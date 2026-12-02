@@ -328,15 +328,15 @@ def _read_run(name, path, include_event_files, *, require_receipt=False):
 
 
 def _read_history(
-    inputs, include_event_files, *, require_receipt=False, guidance=None, selected_runs=None
+    inputs, include_event_files, *, require_receipt=False, guidance=None, redactions=None
 ):
     captures = {}
-    redactions = _Redactions((), False, False)
+    if redactions is None:
+        redactions = _Redactions((), False, False)
     for name, path in sorted(inputs.items()):
         bundle, events = _read_run(name, path, include_event_files, require_receipt=require_receipt)
         redactions = redactions.combine(_Redactions.from_bundle(bundle))
-        if selected_runs is None or name in selected_runs:
-            captures[name] = (bundle, events)
+        captures[name] = (bundle, events)
     views = {
         name: _run_view(bundle, events, redactions, guidance=guidance)
         for name, (bundle, events) in captures.items()
