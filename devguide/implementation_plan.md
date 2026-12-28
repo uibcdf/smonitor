@@ -473,14 +473,14 @@ for a single-file index update from 179 to 19 ms and the process peak RSS rise
 from 32.7 to 5.5 MiB. The figures include the loopback client and server. A poll
 with unchanged files took 3.6 ms median CPU and returned an empty body.
 
-1. **Extend the collective evidence.** Keep the fresh-import error-path test
-   and exercise the same workflow with the Pytest Receptor bridge attached.
-   Require the `ARG-ERR-VAL-001` identity for the invalid quantity and verify
-   the corrected call succeeds. Record the result in the
-   [collective evidence pack](collective_evidence_pack.md).
-2. **Continue Project C with a measured import slice.** Profile the shared
-   `pathlib` imports across the eager module graph and check the effect on
-   public annotations before changing their load order.
+The [permanent collective test](collective_evidence_pack.md#permanent-pytest-receptor-check)
+checks that Pytest Receptor records `ARG-ERR-VAL-001` for the invalid quantity
+and that the corrected call succeeds.
+
+The [Project C startup measurement](#pathlib-startup-review) found that moving
+the runtime-only `pathlib` imports still loads the module during startup.
+Full deferral moved the cost to configuration and broke runtime type
+resolution. The measured result supports keeping the eager type imports.
 
 Complete validation and release qualification use the exact candidate once
 an Ixtlilton turn is available. The workflow-policy upgrade has its own
@@ -940,8 +940,33 @@ for the build-generated version module. Import through first emission took
 59.3 ms before and 58.5 ms after. The first rich bundle took 0.65 ms before
 and 2.37 ms after.
 
-Review `pathlib` across configuration, bundles and integrations together.
-Several of these imports also supply types used by public annotations.
+#### Pathlib startup review
+
+The current graph reaches `pathlib` through ten direct imports. Moving the
+three runtime-only imports in the package initializer and file and JSON
+handlers makes `integrations.core` the first importer. Its `Path` binding
+also serves `BoundProvider` and the provider APIs.
+
+The measurements are medians of 21 fresh interpreters per variant in
+`MolI_dev@3.14` with Python 3.14.10. Each variant used a temporary copy of the
+same source, precompiled bytecode, a fixture for the generated version module
+and a minimal `_smonitor.py`. Invocations used `-S -B` and rotated variant
+order. The CPU times are cumulative from immediately before `import smonitor`
+through the named operation.
+
+| Variant | Import (ms) | Through first emission (ms) | Through configuration (ms) |
+| --- | ---: | ---: | ---: |
+| Current | 49.43 | 54.07 | 68.52 |
+| Runtime-only imports moved | 49.26 | 53.96 | 68.41 |
+| All direct imports moved | 44.48 | 49.36 | 68.61 |
+
+The three-import variant left `pathlib` loaded at import time and resolved
+all eleven inspected path-bearing interfaces with `typing.get_type_hints`.
+The full-deferral probe omitted `pathlib` at import time and saved 4.95 ms
+there. Configuring the application consumed that saving. All eleven hint
+checks failed with an unresolved `Path`, including checks for
+`export_bundle`, `compare_bundles`, `BoundProvider`, and `register_provider`.
+Keep those annotations resolvable when evaluating future startup changes.
 
 ## Futurist Backlog (Agent-First + Scientific Libraries)
 
