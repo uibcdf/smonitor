@@ -11,6 +11,34 @@ from time import monotonic
 from typing import Any, Dict, Iterable, List, Tuple
 
 from ..core.capture import DETAILED, get_capture_policy
+from ..core.fingerprint import build_event_fingerprint
+from ..core.human_summary import build_human_summary
+
+_FINGERPRINT_FIELDS = frozenset({"code", "source", "exception_type", "extra"})
+_SUMMARY_FIELDS = frozenset({"code", "source", "level", "message", "extra"})
+
+
+def _refresh_derived_fields(event: Dict[str, Any], changed: set[str]) -> None:
+    """Refresh only dependencies changed by routes, respecting explicit drops."""
+    extra = event.get("extra")
+    if not isinstance(extra, dict):
+        extra = {}
+    if "fingerprint" in event and not _FINGERPRINT_FIELDS.isdisjoint(changed):
+        event["fingerprint"] = build_event_fingerprint(
+            code=event.get("code"),
+            source=event.get("source"),
+            exception_type=event.get("exception_type"),
+            extra=extra,
+        )
+    if "human_summary" in event and not _SUMMARY_FIELDS.isdisjoint(changed):
+        event["human_summary"] = build_human_summary(
+            level=event.get("level"),
+            message=event.get("message"),
+            source=event.get("source"),
+            code=event.get("code"),
+            hint=extra.get("hint"),
+            extra=extra,
+        )
 
 
 def _parse_rate_limit(
@@ -143,12 +171,18 @@ class PolicyEngine:
         event: Dict[str, Any],
         handlers: Iterable[Any],
     ) -> Tuple[Dict[str, Any], List[Any]]:
-        if self._filters and not self._passes_filters(event):
-            return event, []
+        return event, self.route(event, handlers) or []
 
-        # Routing
-        allow_transforms = get_capture_policy() == DETAILED
+    def route(self, event: Dict[str, Any], handlers: Iterable[Any]) -> List[Any] | None:
+        """Transform in place. Only filtered events return None."""
+        if self._filters and not self._passes_filters(event):
+            return None
+
         target_handlers = list(handlers)
+        if not self._routes:
+            return target_handlers
+        allow_transforms = get_capture_policy() == DETAILED
+        changed = set()
         for rule in self._routes:
             when = rule.get("when", {})
             if not self._match(event, when):
@@ -156,9 +190,11 @@ class PolicyEngine:
             transform = rule.get("transform")
             if allow_transforms and isinstance(transform, dict):
                 event.update(transform)
+                changed.update(transform)
             set_fields = rule.get("set")
             if allow_transforms and isinstance(set_fields, dict):
                 event.update(set_fields)
+                changed.update(set_fields)
             set_extra = rule.get("set_extra")
             if allow_transforms and isinstance(set_extra, dict):
                 extra = event.get("extra")
@@ -166,15 +202,18 @@ class PolicyEngine:
                     extra = {}
                 extra.update(set_extra)
                 event["extra"] = extra
+                changed.add("extra")
             rename = rule.get("rename")
             if allow_transforms and isinstance(rename, dict):
                 for old, new in rename.items():
                     if old in event:
                         event[new] = event.pop(old)
+                        changed.update((old, new))
             drop_fields = rule.get("drop_fields")
             if allow_transforms and isinstance(drop_fields, list):
                 for key in drop_fields:
                     event.pop(key, None)
+                    changed.add(key)
             add_tags = rule.get("add_tags")
             if allow_transforms and isinstance(add_tags, list):
                 current = event.get("tags") or []
@@ -187,7 +226,9 @@ class PolicyEngine:
                     for h in target_handlers
                     if (getattr(h, "name", None) in names or h.__class__.__name__ in names)
                 ]
-        return event, target_handlers
+        if changed:
+            _refresh_derived_fields(event, changed)
+        return target_handlers
 
     def _passes_filters(self, event: Dict[str, Any]) -> bool:
         with self._filter_lock:
