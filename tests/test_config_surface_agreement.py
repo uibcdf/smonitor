@@ -98,3 +98,44 @@ def test_an_unknown_keyword_passed_directly_still_raises(tmp_path):
     # `TypeError` is the right answer there.
     with pytest.raises(TypeError, match="levl"):
         smonitor.configure(config_path=tmp_path, handlers=[], levl="DEBUG")
+
+
+def test_invalid_handler_entries_cannot_replace_a_working_handler(tmp_path):
+    from smonitor.handlers import MemoryHandler
+
+    sink = MemoryHandler()
+    manager = smonitor.configure(config_path=tmp_path, handlers=[sink], level="WARNING")
+    root = _write(tmp_path, 'SMONITOR = {"handlers": ["private-output-name"]}\n')
+    with pytest.raises(ValueError, match=r"SMONITOR.handlers\[0\]") as error:
+        smonitor.configure(config_path=root, strict_config=True)
+    assert "private-output-name" not in str(error.value)
+    smonitor.configure(config_path=root)
+    for invalid in (["console"], [MemoryHandler], [sink, None], "console"):
+        with pytest.raises(TypeError, match="handlers"):
+            smonitor.configure(config_path=root, handlers=invalid, level="ERROR")
+    with pytest.raises(TypeError, match="handlers"):
+        manager.add_handler("console")
+    manager.emit("WARNING", "still delivered")
+    assert len(sink.events) == 1
+    assert validate_project_config({"PROFILES": {"dev": {"handlers": ["console"]}}})[0].startswith(
+        "PROFILES.dev.handlers[0]"
+    )
+
+
+def test_routing_guide_delivers_console_and_json(tmp_path, monkeypatch, capsys):
+    import json
+
+    guide = (
+        Path(__file__).parents[1] / "docs/content/user/library-integrators/handlers-and-routing.md"
+    )
+    example = guide.read_text(encoding="utf-8").split("```python")[1].split("```")[0]
+    monkeypatch.chdir(tmp_path)
+    root = _write(tmp_path, example)
+    manager = smonitor.configure(config_path=root, strict_config=True)
+    smonitor.emit("WARNING", "warning")
+    smonitor.emit("ERROR", "error")
+    output = capsys.readouterr().err
+    assert "warning" in output and "error" in output
+    lines = (tmp_path / "events.jsonl").read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line)["normalized"]["level"] for line in lines] == ["ERROR"]
+    assert len(manager.recent_events()) == 2

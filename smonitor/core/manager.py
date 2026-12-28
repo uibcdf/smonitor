@@ -22,6 +22,7 @@ from time import monotonic
 from typing import Any, Dict, Iterable, List, Optional
 
 from .._diagnostics import CODES as INTERNAL_CODES
+from ..handlers._validation import handler_error
 from ..handlers.console import ConsoleHandler
 from ..policy.engine import PolicyEngine
 from ..validation import validate_event
@@ -311,43 +312,20 @@ class Manager:
         self._run_id = new_identifier()
         self._default_correlation_id: Optional[str] = None
 
-    def _apply_config_dict(self, data: Dict[str, Any]) -> None:
-        """Applies a configuration dictionary (e.g. from _smonitor.py) to the manager."""
-        config_block = data.get("SMONITOR", {})
-        self.configure(
-            level=config_block.get("level"),
-            theme=config_block.get("theme"),
-            capture_warnings=config_block.get("capture_warnings"),
-            capture_logging=config_block.get("capture_logging"),
-            capture_exceptions=config_block.get("capture_exceptions"),
-            trace_depth=config_block.get("trace_depth"),
-            show_traceback=config_block.get("show_traceback"),
-            args_summary=config_block.get("args_summary"),
-            profiling=config_block.get("profiling"),
-            profiling_buffer_size=config_block.get("profiling_buffer_size"),
-            profiling_max_series=config_block.get("profiling_max_series"),
-            strict_signals=config_block.get("strict_signals"),
-            strict_schema=config_block.get("strict_schema"),
-            enabled=config_block.get("enabled"),
-            event_buffer_size=config_block.get("event_buffer_size"),
-            silence=config_block.get("silence"),
-            handler_error_threshold=config_block.get("handler_error_threshold"),
-            slow_signal_ms=config_block.get("slow_signal_ms"),
-            slow_signal_level=config_block.get("slow_signal_level"),
-            warning_coalesce_window_s=config_block.get("warning_coalesce_window_s"),
-            duplicate_policy=config_block.get("duplicate_policy"),
-            duplicate_every_n=config_block.get("duplicate_every_n"),
-        )
-        if profile := data.get("PROFILE"):
-            self.configure(profile=profile)
-        if routes := data.get("ROUTES"):
-            self.configure(routes=routes)
-        if filters := data.get("FILTERS"):
-            self.configure(filters=filters)
-        if codes := data.get("CODES"):
-            self.configure(codes=codes)
-        if signals := data.get("SIGNALS"):
-            self.configure(signals=signals)
+    def _apply_config_dict(self, data: Dict[str, Any], *, profile: str | None = None) -> None:
+        """Apply discovered file defaults before explicit manager arguments."""
+        from ..config import ALLOWED_SMONITOR_KEYS, build_effective_config
+
+        effective = build_effective_config(data, {"profile": profile})
+        settings = {
+            key: value
+            for key, value in effective.items()
+            if key in ALLOWED_SMONITOR_KEYS and key != "strict_config"
+        }
+        for name in ("ROUTES", "FILTERS", "CODES", "SIGNALS"):
+            if block := data.get(name):
+                settings[name.lower()] = block
+        self.configure(**settings)
 
     @property
     def config(self) -> ManagerConfig:
@@ -362,6 +340,8 @@ class Manager:
         with self._profiling_lock:
             self._config = replace(self._config, enabled=bool(value))
             set_signals_enabled(self._config.enabled)
+        if self._policy_configured:
+            self._sync_emitters()
 
     def configure(
         self,
@@ -401,6 +381,14 @@ class Manager:
         session_id: Optional[str] = None,
         correlation_id: Optional[str] = None,
     ) -> None:
+        if handlers is not None:
+            if isinstance(handlers, (str, bytes)):
+                raise TypeError(
+                    INTERNAL_CODES["SMONITOR-CONFIG-HANDLER-INVALID"]["message"].format(index=0)
+                )
+            handlers = list(handlers)
+            if error := handler_error(handlers):
+                raise TypeError(error)
         if config_path is not None:
             from ..config.discovery import discover_config, load_config_from_path
 
@@ -408,7 +396,7 @@ class Manager:
             data = load_config_from_path(p) if p.is_file() else discover_config(p)
             if data:
                 # Apply discovery data first, so manual args can override them below
-                self._apply_config_dict(data)
+                self._apply_config_dict(data, profile=profile)
 
         config_updates = {
             name: value
@@ -476,7 +464,7 @@ class Manager:
             self._default_correlation_id = correlation_id
 
         if handlers is not None:
-            self._handlers = list(handlers)
+            self._handlers = handlers
         elif not self._handlers:
             # Automatic setup of default console handler
             self._setup_default_handler()
@@ -486,28 +474,29 @@ class Manager:
         if filters is not None:
             self._policy.set_filters(filters)
 
-        # Enable/disable emitters based on config
+        self._sync_emitters()
+        self._policy_configured = True
+
+    def _sync_emitters(self) -> None:
         from ..emitters.exceptions import disable_exceptions, enable_exceptions
         from ..emitters.logging import disable_logging, enable_logging
         from ..emitters.warnings import disable_warnings, enable_warnings
 
-        if self._config.capture_logging:
-            enable_logging(capture_warnings=self._config.capture_warnings)
-            if self._config.capture_warnings:
-                disable_warnings()
-            else:
-                enable_warnings()
+        config = self._config
+        # Release the old owner before the next bridge saves showwarning.
+        if config.enabled and config.capture_logging:
+            disable_warnings()
+            enable_logging(capture_warnings=config.capture_warnings)
         else:
             disable_logging()
-            if self._config.capture_warnings:
+            if config.enabled and config.capture_warnings:
                 enable_warnings()
             else:
                 disable_warnings()
-        if self._config.capture_exceptions:
+        if config.enabled and config.capture_exceptions:
             enable_exceptions()
         else:
             disable_exceptions()
-        self._policy_configured = True
 
     def _setup_default_handler(self) -> None:
         """Internal helper to setup the best available console handler based on theme."""
@@ -525,6 +514,8 @@ class Manager:
         self._handlers = [ConsoleHandler()]
 
     def add_handler(self, handler: Any) -> None:
+        if error := handler_error([handler]):
+            raise TypeError(error)
         self._handlers.append(handler)
 
     def remove_handler(self, handler: Any) -> None:

@@ -21,6 +21,12 @@ CODES = {
         "message": "Diagnostic capture policy or safe metadata is invalid.",
         "user_hint": "Use boolean policy fields and at most 32 bounded primitive metadata fields.",
     },
+    "SMONITOR-CONFIG-HANDLER-INVALID": {
+        "message": (
+            "handlers[{index}] requires an instance with a callable handle(event, profile=...). "
+            "Use handler names only in route send_to lists."
+        ),
+    },
     "SMONITOR-CONFIG-RATE-INVALID": {
         "message": (
             "FILTERS[{index}].rate_limit requires keep/total with a positive total "

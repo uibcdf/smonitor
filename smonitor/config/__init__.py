@@ -7,6 +7,7 @@ from typing import Any, Dict, Optional
 from .._diagnostics import CODES as INTERNAL_CODES
 from ..core.capture import safe_metadata_template
 from ..core.manager import CONFIGURE_PARAMETERS
+from ..handlers._validation import handler_error
 from ..policy.engine import _parse_rate_limit
 from .discovery import discover_config
 
@@ -45,14 +46,31 @@ def build_effective_config(
     if not project_cfg:
         return dict(overrides)
 
-    smonitor_cfg = project_cfg.get("SMONITOR", {}) or {}
-    profiles = project_cfg.get("PROFILES", {}) or {}
-    profile_name = overrides.get("profile") or project_cfg.get("PROFILE")
+    smonitor_cfg = project_cfg.get("SMONITOR")
+    if not isinstance(smonitor_cfg, dict):
+        smonitor_cfg = {}
+    profiles = project_cfg.get("PROFILES")
+    profile_name = (
+        overrides.get("profile") or project_cfg.get("PROFILE") or smonitor_cfg.get("profile")
+    )
 
-    effective = dict(smonitor_cfg)
-    if profile_name and profile_name in profiles:
-        effective.update(profiles[profile_name] or {})
-        effective.setdefault("profile", profile_name)
+    effective = {}
+    selected = (
+        profiles.get(profile_name)
+        if isinstance(profiles, dict) and isinstance(profile_name, str)
+        else None
+    )
+    for block in (smonitor_cfg, selected):
+        if not isinstance(block, dict):
+            continue
+        # A malformed file must not detach working application handlers on
+        # import. Strict validation below still diagnoses the original entry.
+        for key, value in block.items():
+            if key == "handlers" and (not isinstance(value, list) or handler_error(value)):
+                continue
+            effective[key] = value
+    if isinstance(profile_name, str) and profile_name:
+        effective["profile"] = profile_name
 
     # Apply overrides (highest priority)
     effective.update({k: v for k, v in overrides.items() if v is not None})
@@ -216,6 +234,8 @@ def validate_config(project_cfg: Optional[Dict[str, Any]]) -> list[str]:
         for key in list_keys:
             if key in cfg and not isinstance(cfg[key], list):
                 errors.append(f"{prefix}.{key} must be a list")
+        if isinstance(cfg.get("handlers"), list) and (error := handler_error(cfg["handlers"])):
+            errors.append(f"{prefix}.{error}")
 
     smonitor_cfg = project_cfg.get("SMONITOR") or {}
     if isinstance(smonitor_cfg, dict):

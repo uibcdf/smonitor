@@ -32,7 +32,8 @@ def enable_exceptions() -> None:
 
 def disable_exceptions() -> None:
     global _original_excepthook, _enabled
-    if _enabled and _original_excepthook is not None:
-        sys.excepthook = _original_excepthook
+    if _enabled:
+        if sys.excepthook is _smonitor_excepthook and _original_excepthook is not None:
+            sys.excepthook = _original_excepthook
         _original_excepthook = None
         _enabled = False

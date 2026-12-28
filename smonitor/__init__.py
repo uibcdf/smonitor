@@ -90,6 +90,8 @@ def _configure_from_project_config(project_cfg, **kwargs):
     filters_override = kwargs.pop("filters", None)
     strict_config = kwargs.pop("strict_config", None)
     env_cfg = load_env_config()
+    if kwargs.get("profile") is not None:
+        env_cfg["profile"] = kwargs["profile"]
     effective = build_effective_config(project_cfg, env_cfg)
     # `_smonitor.py` and the environment are data, not a call signature. A key
     # the manager does not accept must not reach it as a keyword argument,
@@ -133,7 +135,7 @@ def _configure_from_project_config(project_cfg, **kwargs):
             signals = {**manager.get_signals(), **project_signals}
         else:
             signals = None
-    if "handlers" not in kwargs or kwargs["handlers"] is None:
+    if effective.get("handlers") is None:
         # Default to a console handler if none provided
         if not manager._handlers:
             theme = effective.get("theme", "plain")

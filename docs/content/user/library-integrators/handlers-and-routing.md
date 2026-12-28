@@ -8,20 +8,31 @@ a host library.
 - `console`: interactive diagnostics for users and developers.
 - `file`: durable plain-text logs for local debugging.
 - `json`: machine-readable stream for QA pipelines and tooling.
-- `memory`: in-process buffer used for exports and support bundles.
+- `memory` retains events delivered to that handler for direct inspection.
+
+The manager maintains a separate buffer for reports and support bundles.
+Set `event_buffer_size` to bound it even when no memory handler is installed.
 
 ## Minimal production baseline
 
 For most libraries:
 - `console` for user-facing feedback,
 - `json` for QA/automation pipelines,
-- `memory` enabled when bundle export is part of support workflow.
+- a bounded event buffer for support bundles.
 
 ## Example configuration
 
+In an application's `_smonitor.py`, supply handler instances with a callable
+`handle(event, profile=...)`. Use their names in `send_to`. The application
+chooses the JSON path and is responsible for protecting diagnostic files.
+With this example, `smonitor.configure(strict_config=True)` sends warnings
+to the console and errors to both the console and `events.jsonl`.
+
 ```python
+from smonitor.handlers import ConsoleHandler, JsonHandler
+
 SMONITOR = {
-    "handlers": ["console", "json"],
+    "handlers": [ConsoleHandler(), JsonHandler("events.jsonl")],
     "event_buffer_size": 500,
 }
 

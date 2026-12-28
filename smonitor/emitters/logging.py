@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import warnings
 from typing import Optional
 
 from ..core import runtime
@@ -58,25 +59,38 @@ class SmonitorLoggingHandler(logging.Handler):
 
 
 _installed_handler: Optional[SmonitorLoggingHandler] = None
-_capture_warnings_enabled = False
+_owned_warning_hook = None
+
+
+def _release_warning_hook() -> None:
+    global _owned_warning_hook
+    if _owned_warning_hook is not None:
+        current = warnings.showwarning
+        logging.captureWarnings(False)
+        if current is not _owned_warning_hook:
+            warnings.showwarning = current
+        _owned_warning_hook = None
 
 
 def enable_logging(*, capture_warnings: bool = False) -> None:
-    global _installed_handler, _capture_warnings_enabled
+    global _installed_handler, _owned_warning_hook
     root_logger = logging.getLogger()
     if _installed_handler is None and not root_logger.handlers:
         _installed_handler = SmonitorLoggingHandler()
         root_logger.addHandler(_installed_handler)
-    if capture_warnings and not _capture_warnings_enabled:
+    if not capture_warnings:
+        _release_warning_hook()
+    elif _owned_warning_hook is None:
+        previous = warnings.showwarning
         logging.captureWarnings(True)
-        _capture_warnings_enabled = True
+        # An application that already enabled capture retains ownership.
+        if warnings.showwarning is not previous:
+            _owned_warning_hook = warnings.showwarning
 
 
 def disable_logging() -> None:
-    global _installed_handler, _capture_warnings_enabled
+    global _installed_handler
     if _installed_handler is not None:
         logging.getLogger().removeHandler(_installed_handler)
         _installed_handler = None
-    if _capture_warnings_enabled:
-        logging.captureWarnings(False)
-        _capture_warnings_enabled = False
+    _release_warning_hook()
