@@ -41,6 +41,7 @@ from .context import get_context
 from .fingerprint import build_event_fingerprint
 from .human_summary import build_human_summary
 from .identifiers import new_identifier
+from .observation import _current_observation
 from .runtime import set_signals_enabled
 
 _LEVEL_ORDER = {
@@ -274,6 +275,7 @@ class _TimingSeries:
 class Manager:
     def __init__(self) -> None:
         self._config = ManagerConfig()
+        self._disabled_generation = 0
         self._handlers: List[Any] = []
         self._policy = PolicyEngine()
         self._codes: Dict[str, Dict[str, Any]] = {}
@@ -339,6 +341,8 @@ class Manager:
     def enabled(self, value: bool) -> None:
         with self._profiling_lock:
             self._config = replace(self._config, enabled=bool(value))
+            if not self._config.enabled:
+                self._disabled_generation += 1
             set_signals_enabled(self._config.enabled)
         if self._policy_configured:
             self._sync_emitters()
@@ -448,6 +452,8 @@ class Manager:
                         entry for entry in self._timeline if entry["key"] in self._timings
                     )
                 self._config = config
+                if not config.enabled:
+                    self._disabled_generation += 1
         with self._catalog_lock:
             if codes is not None:
                 self._codes = codes
@@ -1166,15 +1172,18 @@ class Manager:
         if event["level"] == "ERROR":
             self._counts["errors_total"] += 1
 
-        routed_event, target_handlers = self._policy.apply(event, self._handlers)
+        target_handlers = self._policy.route(event, self._handlers)
+        if target_handlers is None:
+            # The private pytest bridge and report buffer also see filtered events.
+            target_handlers = []
+        else:
+            observation = _current_observation.get()
+            if observation is not None and code not in _DEFERRED_SUMMARY_CODES:
+                observation._record(self, event)
         if _EVENT_OBSERVERS or target_handlers:
             once_code = None
-            routed_code = routed_event.get("code")
-            if (
-                target_handlers
-                and routed_event.get("level") == "WARNING"
-                and isinstance(routed_code, str)
-            ):
+            routed_code = event.get("code")
+            if target_handlers and event.get("level") == "WARNING" and isinstance(routed_code, str):
                 routed_meta = (
                     code_meta
                     if routed_code == code
@@ -1183,9 +1192,9 @@ class Manager:
                 if isinstance(routed_meta, dict) and routed_meta.get("user_console_once") is True:
                     once_code = routed_code
             self._dispatch_event(
-                routed_event, target_handlers, capture_extra=policy.extra, once_code=once_code
+                event, target_handlers, capture_extra=policy.extra, once_code=once_code
             )
-        self._record_event(routed_event)
+        self._record_event(event)
         return event
 
     def _dispatch_event(

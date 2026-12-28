@@ -157,3 +157,64 @@ snapshots and previously retained data keep their existing export/redaction cont
 ArgDigest's explicit `cause_message=str(error)` paths require adoption in the owning
 issue [uibcdf/argdigest#29](https://github.com/uibcdf/argdigest/issues/29); SMonitor
 provides the shared policy rather than a second provider-specific policy engine.
+
+## Observe one operation
+
+Use `observe_diagnostics` to associate selected catalog warnings and errors
+with an opaque operation ID. It leaves the application's handlers, Python
+warning behavior, verbosity, capture permissions and aggregation settings
+in place. The operation ID stays in the receipt. It is never added to
+ordinary events or bundles by the observer.
+
+```python
+import smonitor as sm
+
+with sm.observe_diagnostics(
+    operation_id="op-17",
+    providers=["demo"],
+    sources=["demo.validate"],
+    codes=["DEMO-W001"],
+    max_events=32,
+) as observation:
+    result = run_analysis()
+
+receipt = observation.snapshot()
+```
+
+The selection applies to the **final routed event**. It must have level
+`WARNING`, `ERROR` or `CRITICAL`, a code present in the active application
+or provider catalog, and a source whose first dot-separated component is
+in `providers`. Registered signal names keep their full label. An exception
+can supply its source only when emitted. Add that exact label to `sources`
+to retain it. Other selected sources reduce to the approved provider root.
+Omit `codes` to accept all catalog codes for the selected roots. An empty
+provider or code selection collects nothing. Labels and IDs are nonempty
+strings of at most 256 characters. Each selection accepts up to 1,024 entries.
+
+Each event contains exactly `source`, `code` and `level`. The snapshot is a
+detached dictionary containing the operation ID, the ordered events and
+the following coverage information.
+
+| Field | Meaning |
+| --- | --- |
+| `coverage` | `complete` includes a valid empty selection. `partial` indicates retained events with a gap. `unavailable` means monitoring was disabled for some or all of the scope and no events were observed. |
+| `monitoring_disabled` | True if the global manager was disabled at entry or during the scope, even if subsequently enabled again. |
+| `overflow` | Number of additional selected events beyond the first `max_events` entries. The default is 128 and the allowed range is 1–1,024. |
+
+Observation happens after level and silence checks, coalescing, duplicate
+suppression, policy filters, sampling and route transformations. It precedes
+delivery to handlers. A route selecting no destination, a failing handler
+or replacing all handlers cannot detach the observer. A complete receipt
+describes this point only. A dropped event may still appear in the manager's
+report buffer. Deferred summaries are excluded, including when another
+operation flushes them. Existing grouping rules still apply across operations.
+Use distinct `diagnostic_scope(..., safe_extra=...)` facts when the application
+also needs distinct aggregation groups.
+
+The innermost scope receives the event. Concurrent tasks inherit their own
+context. Use `contextvars.copy_context().run` for an explicit handoff to
+a worker thread and join workers before leaving the scope. A copied context
+that runs later cannot append to a closed receipt. On failure the original
+exception propagates and the receipt remains readable. To inspect failures,
+call `snapshot()` in an enclosing `finally` block. Snapshots taken while
+the scope is running describe the observations so far.

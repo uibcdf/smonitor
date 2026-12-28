@@ -1,6 +1,13 @@
 """Catalog for SMonitor's own diagnostics."""
 
 CODES = {
+    "SMONITOR-DIAGNOSTIC-OBSERVATION-INVALID": {
+        "message": "Diagnostic observation requires a bounded operation ID and selection.",
+        "user_hint": (
+            "Use nonempty strings up to 256 characters, provider roots without dots, "
+            "at most 1024 entries per selection and a max_events value from 1 to 1024."
+        ),
+    },
     "SMONITOR-OBSERVATION-INVALID": {
         "message": "Observation selection or bounds are invalid.",
         "user_hint": "Use supported targets, explicit scope and positive bounded limits.",

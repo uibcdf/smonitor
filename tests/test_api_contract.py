@@ -12,6 +12,7 @@ def test_public_exports_contract():
         "report",
         "signal",
         "get_manager",
+        "observe_diagnostics",
         "export_bundle",
         "collect_bundle",
         "integrations",

@@ -47,6 +47,7 @@ from .core.capture import (
 )
 from .core.decorator import signal
 from .core.manager import CONFIGURE_PARAMETERS, get_manager
+from .core.observation import observe_diagnostics
 from .handlers.console import ConsoleHandler, RichConsoleHandler
 
 #: What a configuration file or environment variable may contribute to the
@@ -64,6 +65,7 @@ __all__ = [
     "CapturePolicyError",
     "METADATA_ONLY",
     "diagnostic_scope",
+    "observe_diagnostics",
     "get_capture_policy",
     "get_manager",
     "export_bundle",

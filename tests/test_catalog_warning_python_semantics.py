@@ -202,3 +202,18 @@ def test_catalog_warning_inside_signal_blames_its_application_caller(call):
 
     assert Path(record[0].filename).name == Path(__file__).name
     assert record[0].lineno == expected_line
+
+
+def test_operation_receipt_preserves_native_catalog_warning_and_handler():
+    bundle, handler = _bundle()
+    with (
+        smonitor.observe_diagnostics(
+            operation_id="selection", providers=["lib"], sources=["lib.atom.unknown_name"]
+        ) as capture,
+        pytest.warns(AtomWarning, match="XXX") as native,
+    ):
+        bundle.warn(AtomWarning(code="T-ATOM", extra={"atom_name": "XXX"}))
+    assert len(native) == len(handler.events) == 1
+    assert capture.snapshot()["events"] == [
+        {"source": "lib.atom.unknown_name", "code": "T-ATOM", "level": "WARNING"}
+    ]
