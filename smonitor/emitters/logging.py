@@ -6,7 +6,8 @@ from typing import Optional
 
 from ..core import runtime
 from ..core.capture import get_capture_policy
-from ..core.manager import _is_silenced_source, _level_value, get_manager
+from ..core.levels import _level_value
+from ..core.manager import _is_silenced_source, get_manager
 
 #: `logging.captureWarnings(True)` routes Python warnings through this logger.
 _WARNINGS_LOGGER = "py.warnings"

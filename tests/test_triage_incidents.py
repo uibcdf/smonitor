@@ -91,3 +91,29 @@ def test_an_uncoded_bucket_is_still_reachable_in_the_raw_counts():
         manager.emit("DEBUG", text, source="lib.io")
 
     assert sum(manager.report()["events_by_fingerprint"].values()) == 2
+
+
+def test_report_limits_recent_incidents_and_breaks_ranking_ties_by_name():
+    manager = smonitor.configure(handlers=[], event_buffer_size=30, profiling_buffer_size=30)
+    for index in reversed(range(16)):
+        key = f"case-{index:02d}"
+        manager.emit(
+            "CRITICAL",
+            key,
+            code=key,
+            source=key,
+            extra={"resource": key, "recommended_action": key},
+        )
+        manager.record_timing(key, 5.0, tags=[key])
+    manager.record_timing("slow", 20.0, tags=["slow"])
+    report = manager.report()
+    recent = [f"case-{index:02d}" for index in reversed(range(10))]
+    for field in ("actionable_incidents", "blocking_incidents"):
+        assert [row["code"] for row in report[field]] == recent
+    ranked = sorted(recent)[:5]
+    for field in ("top_codes", "top_sources", "most_noisy_resources"):
+        assert [row["key"] for row in report[field]] == ranked
+    for field in ("most_expensive_entries", "most_expensive_tags"):
+        assert [row["key"] for row in report[field]] == ["slow", *ranked[:4]]
+    assert len(report["events_by_code"]) == 16
+    assert report["recurrent_incidents"] == []

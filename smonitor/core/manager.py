@@ -41,16 +41,9 @@ from .context import get_context
 from .fingerprint import build_event_fingerprint
 from .human_summary import build_human_summary
 from .identifiers import new_identifier
+from .levels import _level_value
 from .observation import _current_observation
 from .runtime import set_signals_enabled
-
-_LEVEL_ORDER = {
-    "DEBUG": 10,
-    "INFO": 20,
-    "WARNING": 30,
-    "ERROR": 40,
-    "CRITICAL": 50,
-}
 
 _DuplicateKey = tuple[str, str, str, str | None]
 _PendingSummary = tuple[Dict[str, Any], Dict[str, Any]]
@@ -193,21 +186,12 @@ def _first_present(meta: Dict[str, Any], fields: Iterable[str]) -> Optional[str]
     return None
 
 
-def _level_value(level: str) -> int:
-    return _LEVEL_ORDER.get(str(level).upper(), _LEVEL_ORDER["INFO"])
-
-
 def _is_silenced_source(source: Optional[str], prefixes: Iterable[str]) -> bool:
     if source:
         for prefix in prefixes:
             if source == prefix or source.startswith(prefix + "."):
                 return True
     return False
-
-
-def _top_items(mapping: Dict[str, int], limit: int = 5) -> List[Dict[str, Any]]:
-    ordered = sorted(mapping.items(), key=lambda item: (-item[1], item[0]))
-    return [{"key": key, "count": count} for key, count in ordered[:limit]]
 
 
 def _serialize_timeline(entries: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -1315,6 +1299,8 @@ class Manager:
         return report
 
     def _report_and_events(self) -> tuple[Dict[str, Any], List[Dict[str, Any]]]:
+        from .reporting import group_timings, most_expensive, summarize_events, top_items
+
         retained_events = self.recent_events()
         timings_summary = {}
         with self._profiling_lock:
@@ -1334,86 +1320,8 @@ class Manager:
                     timings_summary[key]["series_limited"] = True
             timeline = list(self._timeline)
             profiling_omitted_records = self._profiling_omitted_records
-        # Aggregate by module prefix
-        timings_by_module: Dict[str, Dict[str, float]] = {}
-        for key, summary in timings_summary.items():
-            module = key.rsplit(".", 1)[0] if "." in key else key
-            mod = timings_by_module.setdefault(
-                module,
-                {"count": 0, "sample_count": 0, "p50_ms": 0.0, "p95_ms": 0.0, "max_ms": 0.0},
-            )
-            mod["count"] += summary["count"]
-            mod["sample_count"] += summary["sample_count"]
-            mod["p50_ms"] = max(mod["p50_ms"], summary["p50_ms"])
-            mod["p95_ms"] = max(mod["p95_ms"], summary["p95_ms"])
-            mod["max_ms"] = max(mod["max_ms"], summary["max_ms"])
-
-        timings_by_tag: Dict[str, Dict[str, float]] = {}
-        durations_by_tag: Dict[str, List[float]] = {}
-        for entry in timeline:
-            if "duration_ms" not in entry:
-                continue
-            for tag in entry.get("tags", []) or []:
-                durations_by_tag.setdefault(tag, []).append(entry["duration_ms"])
-
-        for tag, values in durations_by_tag.items():
-            values_sorted = sorted(values)
-            n = len(values_sorted)
-            timings_by_tag[tag] = {
-                "count": n,
-                "p50_ms": values_sorted[int(0.5 * (n - 1))],
-                "p95_ms": values_sorted[int(0.95 * (n - 1))],
-                "max_ms": max(values_sorted),
-            }
-
-        events_by_code: Dict[str, int] = {}
-        events_by_category: Dict[str, int] = {}
-        events_by_fingerprint: Dict[str, int] = {}
-        #: The code behind each fingerprint, so a triage row can say whether it
-        #: is an incident at all. A fingerprint is built from `code`, `source`,
-        #: `exception_type` and a subset of `extra`; with no code, only `source`
-        #: remains, and every uncoded event from one module collapses into one
-        #: bucket whatever it says. Measured on a real suite: 219 of 289 events
-        #: in one bucket carrying 102 distinct messages, presented as a single
-        #: recurring incident (uibcdf/smonitor#11).
-        code_by_fingerprint: Dict[str, Optional[str]] = {}
-        events_by_source: Dict[str, int] = {}
-        events_by_resource: Dict[str, int] = {}
-        slow_signals_recent: List[Dict[str, Any]] = []
-        for event in retained_events:
-            code = event.get("code")
-            if code:
-                events_by_code[str(code)] = events_by_code.get(str(code), 0) + 1
-            category = event.get("category")
-            if category:
-                events_by_category[str(category)] = events_by_category.get(str(category), 0) + 1
-            fingerprint = event.get("fingerprint")
-            if fingerprint:
-                key = str(fingerprint)
-                events_by_fingerprint[key] = events_by_fingerprint.get(key, 0) + 1
-                if code_by_fingerprint.get(key) is None:
-                    code_by_fingerprint[key] = str(code) if code else None
-            source = event.get("source")
-            if source:
-                key = str(source)
-                events_by_source[key] = events_by_source.get(key, 0) + 1
-            extra = event.get("extra") or {}
-            resource = extra.get("resource") if isinstance(extra, dict) else None
-            if resource:
-                key = str(resource)
-                events_by_resource[key] = events_by_resource.get(key, 0) + 1
-            if code == "SMONITOR-SIGNAL-SLOW":
-                extra = event.get("extra") or {}
-                slow_signals_recent.append(
-                    {
-                        "timestamp": event.get("timestamp"),
-                        "source": event.get("source"),
-                        "duration_ms": extra.get("duration_ms"),
-                        "threshold_ms": extra.get("threshold_ms"),
-                        "signal_tags": extra.get("signal_tags") or event.get("tags"),
-                    }
-                )
-        slow_signals_recent = slow_signals_recent[-10:]
+        timings_by_module, timings_by_tag = group_timings(timings_summary, timeline)
+        event_summary = summarize_events(retained_events)
         with self._warning_coalesce_lock:
             coalesced_warnings = self._coalesced_warning_summaries.copy()
             coalesced_warnings.extend(
@@ -1428,42 +1336,6 @@ class Manager:
                 for state in self._duplicate_state.values()
                 if state["suppressed_count"] > 0
             )
-        top_codes = _top_items(events_by_code)
-        top_sources = _top_items(events_by_source)
-        top_fingerprints = [
-            {**item, "code": code_by_fingerprint.get(item["key"])}
-            for item in _top_items(events_by_fingerprint)
-        ]
-        most_noisy_resources = _top_items(events_by_resource)
-        top_redundant_conversions = _top_items(self._redundant_conversions_by_callsite)
-        expensive_entries = sorted(
-            ({"key": key, **summary} for key, summary in timings_summary.items()),
-            key=lambda item: (-item["p95_ms"], item["key"]),
-        )[:5]
-        expensive_tags = sorted(
-            ({"key": key, **summary} for key, summary in timings_by_tag.items()),
-            key=lambda item: (-item["p95_ms"], item["key"]),
-        )[:5]
-        blocking_incidents = [
-            event
-            for event in retained_events
-            if _level_value(str(event.get("level"))) >= _level_value("ERROR")
-        ][-10:]
-        actionable_incidents = [
-            event
-            for event in retained_events
-            if isinstance((event.get("extra") or {}), dict)
-            and (event.get("extra") or {}).get("recommended_action")
-        ][-10:]
-        # An uncoded event is a log line the bridge captured, not an incident, and
-        # a list named `recurrent_incidents` should not be where it is reported.
-        # `top_fingerprints` still carries every bucket, now labelled with its
-        # code, so nothing is hidden -- it is only kept out of the list whose
-        # name asserts what it is.
-        recurrent_incidents = [
-            item for item in top_fingerprints if item["count"] > 1 and item["code"]
-        ]
-
         profiling_meta = {}
         hooks = self._config.profiling_hooks or []
         for hook in hooks:
@@ -1497,27 +1369,15 @@ class Manager:
             "peak_memory": None,
             "events_buffered": len(retained_events),
             "runtime_warnings": list(self._runtime_warnings),
-            "events_by_code": events_by_code,
-            "events_by_category": events_by_category,
-            "events_by_fingerprint": events_by_fingerprint,
-            "events_by_source": events_by_source,
-            "events_by_resource": events_by_resource,
-            "slow_signals_recent": slow_signals_recent,
+            **event_summary,
             "coalesced_warnings": list(coalesced_warnings),
             "duplicate_summaries": list(duplicate_summaries),
             "redundant_conversions_total": sum(self._redundant_conversions_by_callsite.values()),
             "redundant_conversions_by_callsite": dict(self._redundant_conversions_by_callsite),
             "redundant_conversions_recent": list(self._redundant_conversions_recent),
-            "top_redundant_conversions": top_redundant_conversions,
-            "top_codes": top_codes,
-            "top_sources": top_sources,
-            "top_fingerprints": top_fingerprints,
-            "most_noisy_resources": most_noisy_resources,
-            "most_expensive_entries": expensive_entries,
-            "most_expensive_tags": expensive_tags,
-            "blocking_incidents": blocking_incidents,
-            "actionable_incidents": actionable_incidents,
-            "recurrent_incidents": recurrent_incidents,
+            "top_redundant_conversions": top_items(self._redundant_conversions_by_callsite),
+            "most_expensive_entries": most_expensive(timings_summary),
+            "most_expensive_tags": most_expensive(timings_by_tag),
         }
         return report, retained_events
 
