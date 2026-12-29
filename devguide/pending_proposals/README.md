@@ -16,6 +16,8 @@ The table below is generated from front matter by
 
 <!-- generated: devguide_index -->
 
-_No entries._
+| entry | status | issue | summary |
+| --- | --- | --- | --- |
+| [`sentinel_discovery.md`](sentinel_discovery.md) | `active` | [MolI/smonitor#60](https://git.uibcdf.org/MolI/smonitor/issues/60) | Discover costly synchronous calls inside approved packages for Sentinel |
 
 <!-- /generated -->
