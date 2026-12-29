@@ -122,13 +122,29 @@ def test_invalid_handler_entries_cannot_replace_a_working_handler(tmp_path):
     )
 
 
-def test_routing_guide_delivers_console_and_json(tmp_path, monkeypatch, capsys):
-    import json
-
+def _routing_example(heading):
     guide = (
         Path(__file__).parents[1] / "docs/content/user/library-integrators/handlers-and-routing.md"
     )
-    example = guide.read_text(encoding="utf-8").split("```python")[1].split("```")[0]
+    section = guide.read_text(encoding="utf-8").split(f"## {heading}\n", 1)[1].split("\n## ", 1)[0]
+    return section.split("```python\n", 1)[1].split("```", 1)[0]
+
+
+def test_routing_guide_skips_filtered_preview(monkeypatch):
+    manager = smonitor.configure(handlers=[], level="WARNING", event_buffer_size=2)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("The documented probe resolved a filtered preview")
+
+    monkeypatch.setattr(manager, "_resolve_message_and_hint", unexpected)
+    exec(_routing_example("Skip previews for frequent probes"), {})
+    assert manager.recent_events() == []
+
+
+def test_routing_guide_delivers_console_and_json(tmp_path, monkeypatch, capsys):
+    import json
+
+    example = _routing_example("Example configuration")
     monkeypatch.chdir(tmp_path)
     root = _write(tmp_path, example)
     manager = smonitor.configure(config_path=root, strict_config=True)
