@@ -48,6 +48,10 @@ that include a separate event file.
 
 ## Find bottlenecks in selected calls
 
+If you only know the package, [discover candidate functions](../developer/observation.md#discover-functions-by-package)
+in Python and use the selection for a focused observation. The CLI reads
+the focused report. Keep the discovery page for reviewing the selection.
+
 Use [selected-call observations](../developer/observation.md#find-repeated-work-in-sentinel)
 saved after the scope closes. The example there creates the following two inputs.
 

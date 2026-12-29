@@ -5,6 +5,7 @@ import json
 import sys
 import threading
 import weakref
+from pathlib import Path
 from types import FunctionType
 
 import pytest
@@ -19,6 +20,24 @@ def _module(name, source):
     namespace = {"__name__": name}
     exec(compile(source, "/private/machine/source.py", "exec"), namespace)
     return namespace
+
+
+@supported
+def test_discovery_guide_runs_as_published(tmp_path, monkeypatch):
+    guide = Path(__file__).parents[1] / "docs/content/developer/observation.md"
+    section = guide.read_text(encoding="utf-8").split("## Discover functions by package\n", 1)[1]
+    example = section.split("```python\n", 1)[1].split("```", 1)[0]
+    monkeypatch.chdir(tmp_path)
+    demo = {"__name__": "example"}
+    exec(compile(example, str(guide), "exec"), demo)
+    assert [row["calls"] for row in demo["ranking"]["functions"]] == [10, 1]
+    (row,) = demo["result"]["dependencies"]
+    assert (row["parent"], row["target"], row["calls"]) == (
+        "example.calculate",
+        "example.square",
+        10,
+    )
+    assert "example.square" in (tmp_path / "discovery.html").read_text(encoding="utf-8")
 
 
 @supported

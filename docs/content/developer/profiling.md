@@ -63,7 +63,8 @@ SMonitor 0.23.0 adds selected-call observation and Linux process-family samples.
 The [observation contract](observation.md) describes identity, threads, clocks,
 coverage bounds and resource ownership.
 
-To investigate a slow span, select the functions it calls and
+To investigate a slow span, [discover functions by package](observation.md#discover-functions-by-package)
+or select functions directly. Then
 [measure repeated work](observation.md#find-repeated-work-in-sentinel).
 The selected-call report supplies the actual nested times and counts
 needed to separate an expensive call from a frequently repeated one.

@@ -6,9 +6,11 @@ import argparse
 import json
 import subprocess
 import sys
+from contextlib import nullcontext
 from hashlib import file_digest, sha256
 from inspect import unwrap
 from pathlib import Path
+from time import process_time_ns
 
 
 def _compare(destination, name, current, previous, metric):
@@ -24,6 +26,8 @@ def _compare(destination, name, current, previous, metric):
             destination / f"{previous}.json",
             "--metric",
             metric,
+            "--limit",
+            "64",
             "--out",
             destination / f"{name}.html",
         ],
@@ -37,7 +41,46 @@ def _compare(destination, name, current, previous, metric):
     return data
 
 
-def run(trajectory, destination, structures, repetitions):
+def _discover(destination, summarize, reference, counts):
+    import numpy as np
+
+    from smonitor.profiling import discover_calls, observe_calls
+
+    trials = 3
+
+    def measure(scope):
+        started = process_time_ns()
+        with scope:
+            for _ in range(trials):
+                matrix, observed = summarize(True)
+                if not np.array_equal(matrix, reference) or not np.array_equal(observed, counts):
+                    raise RuntimeError("The exploratory workload changed the scientific result")
+        return (process_time_ns() - started) // trials
+
+    namespaces = [__name__, "molsysmt.structure", "pyunitwizard.api"]
+    cpu = {"plain": measure(nullcontext())}
+    scan = discover_calls(namespaces, limit=32)
+    cpu["discovery"] = measure(scan)
+    report = scan.report()
+    (destination / "discovery.json").write_text(
+        json.dumps(report, indent=2) + "\n", encoding="utf-8"
+    )
+    scan.write_html(destination / "discovery.html")
+    if report["status"] != "available":
+        raise RuntimeError("Call discovery could not select targets")
+    targets = scan.targets()
+    focused = observe_calls(targets, track_dependencies=True)
+    cpu["focused"] = measure(focused)
+    if focused.report()["status"] != "observed":
+        raise RuntimeError("The focused observation was incomplete")
+    control = {"analyses_per_scope": trials, "packages": namespaces, "cpu_ns_per_analysis": cpu}
+    (destination / "cost.json").write_text(json.dumps(control, indent=2) + "\n", encoding="utf-8")
+    print("Selected functions", len(targets), "of", report["coverage"]["candidates"])
+    print("Process CPU ns per analysis", cpu)
+    return targets
+
+
+def run(trajectory, destination, structures, repetitions, *, discover=False):
     import molsysmt as msm
     import numpy as np
 
@@ -66,16 +109,19 @@ def run(trajectory, destination, structures, repetitions):
         counts = np.count_nonzero(contacts() if recompute else matrix, axis=(1, 2))
         return matrix, counts
 
-    # Warm up providers and select the actual bodies behind shared wrappers.
+    # Warm up providers before either selection method.
     reference, counts = summarize(False)
     if reference.shape != (structures, 5, 5) or reference.dtype.kind != "b":
         raise ValueError("Unexpected reference contact map")
-    targets = {
-        "analysis.summarize": summarize,
-        "analysis.contacts": contacts,
-        "molsysmt.get_contacts": unwrap(msm.structure.get_contacts),
-        "pyunitwizard.get_value": unwrap(msm.pyunitwizard.get_value),
-    }
+    if discover:
+        targets = _discover(destination, summarize, reference, counts)
+    else:
+        targets = {
+            "analysis.summarize": summarize,
+            "analysis.contacts": contacts,
+            "molsysmt.get_contacts": unwrap(msm.structure.get_contacts),
+            "pyunitwizard.get_value": unwrap(msm.pyunitwizard.get_value),
+        }
     digests = {}
     for name in ("baseline", "redundant", "reused"):
         digest = sha256()
@@ -103,6 +149,16 @@ def run(trajectory, destination, structures, repetitions):
     _compare(destination, "cpu", "redundant", "baseline", "cpu")
     recovery = _compare(destination, "reuse", "reused", "redundant", "calls")
     for report, delta in ((comparison, repetitions), (recovery, -repetitions)):
+        if discover:
+            # Use the known control only to verify an independently selected ranking.
+            target = "molsysmt.structure.get_contacts.get_contacts"
+            functions = {row["target"]: row["change"]["delta_calls"] for row in report["functions"]}
+            if functions.get(target) != delta or not any(
+                row["target"] == target and row["change"]["delta_calls"] == delta
+                for row in report["dependencies"]
+            ):
+                raise RuntimeError("The discovered selection missed the repeated contact analysis")
+            continue
         changes = {
             (row["parent"], row["target"]): row["change"]["delta_calls"]
             for row in report["dependencies"]
@@ -124,7 +180,10 @@ if __name__ == "__main__":
     parser.add_argument("destination", type=Path, help="New private output directory")
     parser.add_argument("--structures", type=int, default=32)
     parser.add_argument("--repetitions", type=int, default=12)
+    parser.add_argument("--discover", action="store_true", help="Select functions by package")
     args = parser.parse_args()
     if not args.trajectory.is_file() or min(args.structures, args.repetitions) < 1:
         parser.error("Provide a local fixture and positive structure and repetition counts")
-    run(args.trajectory, args.destination, args.structures, args.repetitions)
+    run(
+        args.trajectory, args.destination, args.structures, args.repetitions, discover=args.discover
+    )
