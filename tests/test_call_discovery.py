@@ -117,6 +117,110 @@ def test_namespace_lookup_does_not_call_application_get():
 
 
 @supported
+@pytest.mark.parametrize("metric", ["wall", "cpu", "calls"])
+def test_discovery_reads_only_the_requested_clock(metric, monkeypatch):
+    app = _module("demo", "def outer(): return inner()\ndef inner(): return 3")
+    reads = {"wall": 0, "cpu": 0}
+
+    def clock(name):
+        reads[name] += 1
+        return reads[name] * 10
+
+    with profiling.discover_calls(["demo"], metric=metric) as scan:
+        with monkeypatch.context() as patch:
+            patch.setattr("time.perf_counter_ns", lambda: clock("wall"))
+            patch.setattr("time.thread_time_ns", lambda: clock("cpu"))
+            assert app["outer"]() == 3
+    assert reads == {"wall": 4 if metric == "wall" else 0, "cpu": 4 if metric == "cpu" else 0}
+    rows = {row["target"]: row for row in scan.report()["functions"]}
+    outer, inner = rows["demo.outer"], rows["demo.inner"]
+    assert outer["inclusive_ns"] == (None if metric == "calls" else 30)
+    assert outer["selected_exclusive_ns"] == (None if metric == "calls" else 20)
+    assert inner["selected_exclusive_ns"] == (None if metric == "calls" else 10)
+
+
+@supported
+def test_unrelated_calls_cannot_hide_later_approved_code_or_aliases():
+    fn = _module("outside", "def work(): return 7")["work"]
+    other = _module("outside", "def unrelated(): return 0")["unrelated"]
+    approved = FunctionType(fn.__code__, {"__name__": "demo.core"})
+    with profiling.discover_calls(["demo"]) as scan:
+        assert fn() == approved() == 7
+    assert list(scan.targets()) == ["demo.core.work"]
+    assert scan.report()["functions"][0]["calls"] == 1
+    with profiling.discover_calls(["demo"]) as interrupted:
+        other()
+        approved()
+        fn()
+    assert interrupted.report()["reason"] == "ambiguous_code"
+    assert not interrupted.targets()
+
+
+@supported
+@pytest.mark.parametrize("metric", ["wall", "cpu"])
+def test_recursive_cost_subtracts_each_child_once(metric, monkeypatch):
+    app = _module(
+        "demo",
+        """
+def child():
+    raise ArithmeticError
+
+def recurse(level):
+    if level:
+        return recurse(level - 1)
+    try:
+        child()
+    except ArithmeticError:
+        return 1
+""",
+    )
+    clock = iter((100, 110, 120, 130, 145, 160))
+    with profiling.discover_calls(["demo"], metric=metric) as scan:
+        with monkeypatch.context() as patch:
+            name = "time.perf_counter_ns" if metric == "wall" else "time.thread_time_ns"
+            patch.setattr(name, lambda: next(clock))
+            assert app["recurse"](1) == 1
+    outer, child = scan.report()["functions"]
+    assert outer["calls"] == 2 and not outer["unwinds"]
+    assert outer["inclusive_ns"] == 95 and outer["selected_exclusive_ns"] == 50
+    assert child["unwinds"] == 1 and child["selected_exclusive_ns"] == 10
+
+
+@supported
+def test_module_cache_saturation_preserves_late_code_and_capture_rules():
+    app = _module("outside", "def work(): return 3")
+    with profiling.discover_calls(["demo"]) as scan:
+        for index in range(300):
+            app["__name__"] = f"other.package_{index}"
+            app["work"]()
+        app["__name__"] = "demo.late"
+        app["work"]()
+    assert list(scan.targets()) == ["demo.late.work"]
+    assert scan.report()["coverage"]["recorded_calls"] == 1
+    assert "other.package" not in json.dumps(scan.report())
+    with profiling.discover_calls(["demo"]) as hidden:
+        app["work"]()
+        with smonitor.diagnostic_scope(smonitor.METADATA_ONLY):
+            app["work"]()
+    assert hidden.report()["reason"] == "capture_restricted"
+    assert not hidden.targets()
+
+
+@supported
+def test_clock_failure_at_exit_preserves_the_application_exception(monkeypatch):
+    fn = _module("demo", "def fail(): raise LookupError('original')")["fail"]
+    values = iter([5])
+    with pytest.raises(LookupError, match="original"), profiling.discover_calls(["demo"]) as scan:
+        with monkeypatch.context() as patch:
+            patch.setattr("time.perf_counter_ns", lambda: next(values))
+            fn()
+    report = scan.report()
+    assert report["reason"] == "observation_error"
+    assert report["coverage"]["callback_errors"] == 1
+    assert report["coverage"]["tool_released"] and not scan.targets()
+
+
+@supported
 def test_nested_clocks_and_unwinds_keep_original_outcome(monkeypatch):
     app = _module(
         "demo",
@@ -300,14 +404,46 @@ def test_replay_counts_code_identity_and_balances_first_call_and_recursion():
     first = _module("demo", "def same(): return 1")["same"].__code__
     second = first.replace()
     with profiling.discover_calls([__name__], metric="calls") as scope:
+        start = scope._start_callback()
         for code in (first, first, second):
-            scope._start_event(code, 0)
+            start(code, 0)
         for code in (second, first, first):
             scope._finish_python(code, 0, None, outcome="returns")
     assert list(scope.targets().values()) == [first, second]
     assert list(scope.targets().values())[1] is second
     assert [row["calls"] for row in scope.report()["functions"]] == [2, 1]
     assert scope.report()["coverage"]["open_frames"] == 0
+
+
+@supported
+def test_replay_records_nested_cpu_and_ignores_unrelated_unwinds(monkeypatch):
+    app = _module("demo", "def outer(): pass\ndef inner(): pass")
+    outer, inner = app["outer"].__code__, app["inner"].__code__
+    clock = iter([2, 3, 8, 15])
+    with profiling.discover_calls(["demo"], metric="cpu") as scope:
+        with monkeypatch.context() as patch:
+            patch.setattr("time.thread_time_ns", lambda: next(clock))
+            scope._discover(outer, "demo")
+            scope._discover(inner, "demo")
+            scope._unwind_event(_module.__code__, 0, None)
+            scope._unwind_event(inner, 0, None)
+            scope._finish_python(outer, 0, None)
+    parent, child = scope.report()["functions"]
+    assert parent["inclusive_ns"] == 13 and parent["selected_exclusive_ns"] == 8
+    assert child["unwinds"] == 1 and child["selected_exclusive_ns"] == 5
+
+
+@supported
+def test_replay_rejects_a_duplicate_exit_and_keeps_the_slot_reusable():
+    code = _module("demo", "def work(): pass")["work"].__code__
+    with profiling.discover_calls(["demo"]) as scope:
+        scope._discover(code, "demo")
+        scope._finish_python(code, 0, None)
+        scope._finish_python(code, 0, None)
+    assert scope.report()["reason"] == "observation_error" and not scope.targets()
+    with profiling.discover_calls(["demo"]) as clean:
+        scope._finish_python(code, 0, None)
+    assert clean.report()["status"] == "no_calls"
 
 
 @supported

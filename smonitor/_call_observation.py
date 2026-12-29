@@ -320,6 +320,13 @@ class _CallMonitor:
     def _start_event(self, code, offset):
         self._dispatch(self._start, code, offset)
 
+    def _python_callbacks(self, events):
+        return {
+            events.PY_START: self._start_event,
+            events.PY_RETURN: lambda *a: self._dispatch(self._finish_python, *a, outcome="returns"),
+            events.PY_UNWIND: lambda *a: self._dispatch(self._finish_python, *a, outcome="unwinds"),
+        }
+
     def __enter__(self):
         if self._started:
             _invalid("single_use_scope")
@@ -336,11 +343,7 @@ class _CallMonitor:
         self._owner = threading.get_ident()
         self._started = True
         events = monitoring.events
-        callbacks = {
-            events.PY_START: self._start_event,
-            events.PY_RETURN: lambda *a: self._dispatch(self._finish_python, *a, outcome="returns"),
-            events.PY_UNWIND: lambda *a: self._dispatch(self._finish_python, *a, outcome="unwinds"),
-        }
+        callbacks = self._python_callbacks(events)
         global_events = events.PY_UNWIND
         if self._global_starts:
             global_events |= events.PY_START

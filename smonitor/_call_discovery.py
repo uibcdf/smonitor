@@ -6,15 +6,34 @@ import inspect
 import re
 import sys
 import threading
+import time
 from copy import deepcopy
+from dataclasses import dataclass
 
-from ._bottlenecks import _rank
+from ._bottlenecks import _CLOCKS, _rank
 from ._call_observation import _CallMonitor, _invalid
 from ._diagnostics import ObservationError
 from .core.capture import get_capture_policy
 
 _MODULE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", re.ASCII)
 _UNSUPPORTED = inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR | inspect.CO_GENERATOR
+
+
+@dataclass(slots=True)
+class _Candidate:
+    module: str
+    label: str
+    calls: int = 0
+    unwinds: int = 0
+    inclusive: int = 0
+    exclusive: int = 0
+
+    def totals(self, metric):
+        row = {"calls": self.calls, "unwinds": self.unwinds}
+        if metric != "calls":
+            row["inclusive_" + _CLOCKS[metric]] = self.inclusive
+            row["selected_exclusive_" + _CLOCKS[metric]] = self.exclusive
+        return row
 
 
 class _CallDiscovery(_CallMonitor):
@@ -37,9 +56,8 @@ class _CallDiscovery(_CallMonitor):
         self._prefixes = tuple(p + "." for p in self._packages)
         self._metric, self._limit = metric, limit
         self._max_candidates = max_candidates
-        self._labels = []
+        self._candidates = {}
         self._label_counts = {}
-        self._origins = {}
         self._selection = {}
         self._skipped = 0
         self._reason = self._result = None
@@ -57,26 +75,50 @@ class _CallDiscovery(_CallMonitor):
         self._dropped += 1
         self._running = False
 
-    def _start_event(self, code, offset):
-        if not self._running or threading.get_ident() != self._owner:
-            return
-        try:
-            # functools.wraps can copy __module__ from a different package.
-            # Read only the defining namespace name. Never retain a frame.
-            module = dict.get(sys._getframe(1).f_globals, "__name__")
-            if type(module) is not str or (
-                module not in self._packages and not module.startswith(self._prefixes)
-            ):
-                if id(code) in self._python:
-                    self._interrupt("ambiguous_code")
+    def _python_callbacks(self, events):
+        return {
+            events.PY_START: self._start_callback(),
+            events.PY_RETURN: self._finish_python,
+            events.PY_UNWIND: self._unwind_event,
+        }
+
+    def _callback_failed(self):
+        self._callback_errors += 1
+        self._errors += 1
+        self._running = False
+
+    def _start_callback(self):
+        # Cache package membership only for this registration. A code object
+        # can run with different globals, so check its actual module every time.
+        modules = dict.fromkeys(self._packages, True)
+        modules[__name__] = modules[_CallMonitor.__module__] = False
+        prefixes = self._prefixes
+        candidates = self._candidates
+        owner, get_ident = self._owner, threading.get_ident
+        get_frame = sys._getframe
+
+        def start(code, offset):
+            if not self._running or get_ident() != owner:
                 return
-            if module in (__name__, _CallMonitor.__module__):
-                return
-            self._dispatch(self._discover, code, module)
-        except Exception:
-            self._callback_errors += 1
-            self._errors += 1
-            self._running = False
+            try:
+                # functools.wraps may have copied __module__ from elsewhere.
+                module = dict.get(get_frame(1).f_globals, "__name__")
+                selected = modules.get(module) if type(module) is str else False
+                if selected is None:
+                    selected = module.startswith(prefixes)
+                    if len(modules) < 256 and len(module) <= 128:
+                        modules[module] = selected
+                if not selected:
+                    if id(code) in candidates:
+                        self._interrupt("ambiguous_code")
+                    return
+                with self._lock:
+                    if self._running:
+                        self._discover(code, module)
+            except Exception:
+                self._callback_failed()
+
+        return start
 
     def _label(self, module, name):
         base = f"{module}.{name}"
@@ -96,9 +138,9 @@ class _CallDiscovery(_CallMonitor):
         if not policy.inherited_context or not policy.extra:
             self._interrupt("capture_restricted")
             return
-        state = self._state()
-        index = self._python.get(id(code))
-        if index is None:
+        key = id(code)
+        candidate = self._candidates.get(key)
+        if candidate is None:
             name = code.co_qualname.replace(".<locals>.", ".")
             if (
                 not code.co_flags & inspect.CO_OPTIMIZED
@@ -108,27 +150,67 @@ class _CallDiscovery(_CallMonitor):
             ):
                 self._skipped += 1
                 return
-            if len(self._labels) >= self._max_candidates:
+            if len(self._candidates) >= self._max_candidates:
                 self._interrupt("candidate_limit")
                 return
             label = self._label(module, name)
-            index = len(self._labels)
-            self._labels.append(label)
+            candidate = self._candidates[key] = _Candidate(module, label)
             self._selection[label] = code
-            self._python[id(code)] = index
-            self._codes[id(code)] = code
-            self._origins[id(code)] = module
+            self._codes[key] = code
             # Enable returns on the first invocation, including that invocation.
             self._monitoring.set_local_events(self.tool_id, code, self._monitoring.events.PY_RETURN)
-        elif self._origins[id(code)] != module:
+        elif candidate.module != module:
             self._interrupt("ambiguous_code")
             return
+        # Discovery only observes the entering thread. Keep its bounded stack
+        # under the common monitor's ownership for cleanup on interrupted runs.
+        state = self._states[0] if self._states else self._state()
         if self._events >= self._max_events:
             self._interrupt("event_limit")
         elif len(state.stack) >= self._max_depth:
             self._interrupt("depth_limit")
         else:
-            self._begin(state, ("python", id(code)), index)
+            self._events += 1
+            candidate.calls += 1
+            start = 0
+            if self._metric == "wall":
+                start = time.perf_counter_ns()
+            elif self._metric == "cpu":
+                start = time.thread_time_ns()
+            state.stack.append((candidate, start))
+
+    def _unwind_event(self, code, offset, exception):
+        self._finish_python(code, offset, None, outcome="unwinds")
+
+    def _finish_python(self, code, offset, value, *, outcome="returns"):
+        if not self._running or threading.get_ident() != self._owner:
+            return
+        try:
+            # Only returns are local. Unrelated exceptions have no stack entry.
+            candidate = self._candidates.get(id(code))
+            if candidate is None:
+                return
+            with self._lock:
+                if not self._running:
+                    return
+                stack = self._states[0].stack
+                if not stack or stack[-1][0] is not candidate:
+                    self._unmatched += 1
+                    return
+                _, start = stack.pop()
+                candidate.unwinds += outcome == "unwinds"
+                if self._metric == "calls":
+                    return
+                end = time.perf_counter_ns() if self._metric == "wall" else time.thread_time_ns()
+                elapsed = end - start
+                candidate.inclusive += elapsed
+                candidate.exclusive += elapsed
+                # Each selected child subtracts its duration exactly once,
+                # including when parent and child are the same recursive body.
+                if stack:
+                    stack[-1][0].exclusive -= elapsed
+        except Exception:
+            self._callback_failed()
 
     def stop(self):
         super().stop()
@@ -142,15 +224,14 @@ class _CallDiscovery(_CallMonitor):
         self._selection = {
             r["target"]: self._selection[r["target"]] for r in self._result["functions"]
         }
-        self._labels.clear()
+        self._candidates.clear()
         self._label_counts.clear()
-        self._origins.clear()
         self._states.clear()
 
     def _summarize(self):
         coverage = {
             "tool_released": self._released,
-            "candidates": len(self._labels),
+            "candidates": len(self._candidates),
             "recorded_calls": self._events,
             "skipped_entries": self._skipped,
             "callback_errors": self._callback_errors,
@@ -168,7 +249,7 @@ class _CallDiscovery(_CallMonitor):
                 "status": "insufficient_evidence",
                 "reason": self._reason or "observation_error",
             }
-        costs = {self._labels[i]: row for state in self._states for i, row in state.rows.items()}
+        costs = {item.label: item.totals(self._metric) for item in self._candidates.values()}
         result["functions"], result["omitted_functions"] = _rank(
             costs, None, self._metric, self._limit, targets=dict.fromkeys(costs, "python")
         )
