@@ -23,6 +23,7 @@ from typing import Any, Mapping
 from ._diagnostics import ObservationError
 
 _ANY_RECEIVER = object()
+_TARGET_LABEL = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 
 
 @dataclass(frozen=True)
@@ -98,7 +99,19 @@ class CallObservation:
         max_events: int = 100_000,
         max_threads: int = 64,
         max_depth: int = 128,
+        track_dependencies: bool = False,
+        workload_id: str | None = None,
     ):
+        if type(track_dependencies) is not bool:
+            _invalid("track_dependencies")
+        if workload_id is not None:
+            from ._profiling_policy import _valid_workload
+
+            if not _valid_workload(workload_id):
+                _invalid("workload_id")
+        self._workload_id = workload_id
+        # One aggregate per selected pair across threads, including scope roots.
+        self._dependencies = {} if track_dependencies else None
         if identity not in ("code", "callable") or threads not in ("current", "all"):
             _invalid("identity_or_threads")
         if mode not in ("counts", "timings") or type(tool_id) is not int or not 0 <= tool_id <= 5:
@@ -116,7 +129,7 @@ class CallObservation:
             _invalid("stack_budget")
         self._targets = []
         for label, target in targets.items():
-            if type(label) is not str or re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", label) is None:
+            if type(label) is not str or _TARGET_LABEL.fullmatch(label) is None:
                 _invalid("target_label")
             if isinstance(target, NativeCallTarget):
                 if not isinstance(target.function, (BuiltinFunctionType, MethodDescriptorType)):
@@ -207,18 +220,18 @@ class CallObservation:
         cpu = time.thread_time_ns() if self.mode == "timings" else 0
         state.stack.append(_Frame(key, index, wall, cpu))
         if index is not None:
-            row = state.rows.setdefault(
-                index,
-                dict(
-                    calls=0,
-                    returns=0,
-                    unwinds=0,
-                    inclusive_wall_ns=0 if self.mode == "timings" else None,
-                    selected_exclusive_wall_ns=0 if self.mode == "timings" else None,
-                    inclusive_thread_cpu_ns=0 if self.mode == "timings" else None,
-                    selected_exclusive_thread_cpu_ns=0 if self.mode == "timings" else None,
-                ),
-            )
+            row = state.rows.get(index)
+            if row is None:
+                start = 0 if self.mode == "timings" else None
+                row = state.rows[index] = {
+                    "calls": 0,
+                    "returns": 0,
+                    "unwinds": 0,
+                    "inclusive_wall_ns": start,
+                    "selected_exclusive_wall_ns": start,
+                    "inclusive_thread_cpu_ns": start,
+                    "selected_exclusive_thread_cpu_ns": start,
+                }
             row["calls"] += 1
 
     def _end(self, state, key, outcome):
@@ -233,18 +246,40 @@ class CallObservation:
             return
         row = state.rows[frame.target]
         row[outcome] += 1
+        wall = cpu = None
         if self.mode == "timings":
             wall, cpu = time.perf_counter_ns() - frame.wall, time.thread_time_ns() - frame.cpu
             row["inclusive_wall_ns"] += wall
             row["inclusive_thread_cpu_ns"] += cpu
             row["selected_exclusive_wall_ns"] += max(0, wall - frame.child_wall)
             row["selected_exclusive_thread_cpu_ns"] += max(0, cpu - frame.child_cpu)
-            # An ignored alias is transparent to selected-exclusive accounting.
-            for parent in reversed(state.stack):
-                if parent.target is not None:
+        elif self._dependencies is None:
+            return
+
+        # Unselected aliases are transparent to both clocks and ancestry.
+        ancestor = None
+        for parent in reversed(state.stack):
+            if parent.target is not None:
+                ancestor = parent.target
+                if wall is not None:
                     parent.child_wall += wall
                     parent.child_cpu += cpu
-                    break
+                break
+        if self._dependencies is not None:
+            pair = (ancestor, frame.target)
+            edge = self._dependencies.get(pair)
+            if edge is None:
+                edge = self._dependencies[pair] = {
+                    "calls": 0,
+                    "unwinds": 0,
+                    "inclusive_wall_ns": 0 if wall is not None else None,
+                    "inclusive_thread_cpu_ns": 0 if cpu is not None else None,
+                }
+            edge["calls"] += 1
+            edge["unwinds"] += outcome == "unwinds"
+            if wall is not None:
+                edge["inclusive_wall_ns"] += wall
+                edge["inclusive_thread_cpu_ns"] += cpu
 
     def _dispatch(self, operation, *args, **kwargs):
         with self._lock:
@@ -457,9 +492,22 @@ class CallObservation:
         if not self._closed:
             _invalid("report_requires_closed_scope")
         with self._lock:
+            optional = {}
+            if self._workload_id is not None:
+                optional["workload_id"] = self._workload_id
+            if self._dependencies is not None:
+                optional["dependencies"] = [
+                    {
+                        "parent": self._metadata[parent]["label"] if parent is not None else None,
+                        "target": self._metadata[target]["label"],
+                        **row,
+                    }
+                    for (parent, target), row in self._dependencies.items()
+                ]
             return deepcopy(
                 {
                     "schema": "smonitor.call-observation@1",
+                    **optional,
                     "backend": "cpython.sys.monitoring",
                     "identity": self.identity,
                     "thread_scope": self.threads,
