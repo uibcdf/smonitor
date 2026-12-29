@@ -18,7 +18,40 @@ to qualify the exact revision. Record partial checks separately.
 | Filtered events | `de39df8` for MolI/smonitor#55 | Keep the preview by default. Measure [filtered event cost](#filtered-event-cost) and verify outer errors still reach handlers. |
 | Attempt guidance | `ee9e758` for MolI/smonitor#56 | Compare one or two captures with combined omissions. Verify the [retry result](#molsysmt-retry-check) independently. |
 | Selected call costs | `8dca858`, `75a02e6` for MolI/smonitor#57 | Reconcile parent and child clocks, isolate an extra call and repeat the [contact analysis](#selected-call-control). |
+| Call discovery | `ab4f32d`, `ff05793` for MolI/smonitor#60 | Find late candidates, withhold partial rankings and [repeat the control using package names](#automatic-call-discovery). |
 | Sentinel | [Session audit](#molsysmt-session-audit) | Record the exact software revisions, output agreement and evidence gaps. A second maintainer must record an independent replay before closing the adoption check. |
+
+### Automatic call discovery
+
+Run the [selected call control](#selected-call-control) again with
+a fresh output directory and automatic selection.
+
+```bash
+python -B benchmarks/sentinel_molsysmt_bottlenecks.py "$trajectory" "$discovery_dir" --discover
+```
+
+The pilot approves the driver, `molsysmt.structure` and `pyunitwizard.api`.
+The scan ranks up to 32 candidates by elapsed time excluding selected
+children. Check the names and counts in `discovery.html`. The three comparison
+scopes reuse the same code objects. Only after selection does the control
+check for the expected increase and decrease in `get_contacts` calls and
+its incoming selected relationship. Compare every digest with the manual
+control. This tests the ability to find a known change independent of clock
+order.
+
+`cost.json` records process CPU per analysis for three additional scopes
+after warm-up. Each runs three analyses with the repeated calculation,
+including output checks and scope entry and exit. Inspect the unmonitored,
+discovery and focused costs separately. The discovery callback also runs
+on Python entries outside those namespaces.
+
+To isolate the two eligible calls, follow the same fresh-interpreter
+procedure as below with [the script](../benchmarks/selected_call_cost.py)
+from `ab4f32d`. On the shared Linux host with Python 3.14.10, the default
+observer took 21.97–23.10 µs per pair at `db16716` and 19.67 µs in both
+candidate runs at `ab4f32d`. Dependency tracking took 23.58–24.13 µs and
+19.15–19.41 µs respectively. Automatic discovery took 20.65–21.05 µs.
+These small runs describe this host and workload only.
 
 ### Selected call control
 

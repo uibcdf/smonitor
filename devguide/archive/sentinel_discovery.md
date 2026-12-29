@@ -1,13 +1,13 @@
 ---
 summary: Discover costly synchronous calls inside approved packages for Sentinel
 issue: MolI/smonitor#60
-status: active
+status: resolved
 opened: 2026-12-29
-closed:
-verification: inspected
+closed: 2026-12-29
+verification: reproduced
 area: [sentinel, profiling]
-guard:
-normative:
+guard: tests/test_call_discovery.py::test_discovery_selects_late_hot_code_and_hands_off_without_wrapping
+normative: docs/content/developer/observation.md
 blocked_by: []
 supersedes: []
 ---
@@ -42,3 +42,18 @@ Looking only at a function's public module label can attribute a decorator
 wrapper to the module of the wrapped function. Scanning an import tree
 misses code loaded later and can have import side effects. Recording
 only the first few functions can miss expensive work late in the run.
+
+## Resolution
+
+The guard failed at `db16716` because the profiling API lacked discovery.
+Commit `ab4f32d` collects bounded per-code aggregates from executed Python
+bodies and ranks them once the scope closes. The test enters two other
+bodies before the most frequent function. With a limit of two, the actual
+hot code object must still rank first and work in a focused observation.
+This catches truncation at entry and accidental dependence on wrappers.
+Budget exhaustion and restricted capture yield an empty selection.
+
+Commit `ff05793` runs the published example as a test and extends the
+[MolSysMT pilot](../implementation_plan.md#automatic-call-discovery) to
+measure the cost of scanning a workload with other libraries. The user
+controls repetition, target reuse and the separate output comparison.

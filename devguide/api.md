@@ -91,6 +91,15 @@ Silenced sources retain their existing behavior.
 
 ### Analyze selected calls
 
+`smonitor.profiling.discover_calls(packages, *, metric="wall", limit=10,
+max_candidates=512, max_events=100000, max_depth=128, tool_id=3)` collects
+eligible synchronous Python entries on the calling thread. After exit,
+`report()` returns `smonitor.call-discovery@1`, `write_html(path)` creates
+a local Sentinel page and `targets()` supplies the selected code objects
+for a separate observation in the same interpreter. An incomplete scan
+withholds the selection. Review the names before sharing any report.
+[Discovery example and limits](../docs/content/developer/observation.md#discover-functions-by-package)
+
 `smonitor.profiling.observe_calls` accepts `track_dependencies=True` to
 aggregate selected parents and targets and `workload_id` for a comparable
 scope. Both fields are optional. The default observation and regular
