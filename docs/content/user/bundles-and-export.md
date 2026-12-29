@@ -126,6 +126,20 @@ Shared snapshots carry aggregate counts and omit the fields needed to match
 these rules. The action is readable offline and the documentation link
 opens when selected.
 
+### Review a corrected attempt
+
+Use [attempt comparisons](audit-cli.md#compare-a-failure-and-a-retry)
+when a long-running process retains earlier failures. Select two distinct
+correlation IDs in a rich capture and add `--out retry.html` to the
+`smonitor guidance` command. The page groups actions by where the evidence
+appeared. Start with **Retry only** and **Both attempts**. **Previous only**
+explains the earlier failure and can also reflect incomplete retry history.
+
+For a distance cutoff, check the corrected output against the expected
+contact map before supplying the result of that check. The report keeps
+this observation separate from the available diagnostic rows and samples.
+An event and its retained incident sample can describe the same failure.
+
 ### Index saved runs in Sentinel
 
 Store each run in its own folder with a `bundle.json` file. For example, a

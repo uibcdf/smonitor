@@ -76,12 +76,37 @@ and `dataclasses.asdict`. Assigning to one of its fields raises
 `profiling_hooks` are immutable tuples. Public configuration continues to
 accept lists and copies them into the immutable value object.
 
-### emit(level, message, *, source=None, extra=None, category=None, code=None, tags=None, correlation_id=None)
+### emit(level, message, *, source=None, extra=None, category=None, code=None, tags=None, correlation_id=None, preview_filtered=True)
 Emit a raw diagnostic event.
 
 ```python
 smonitor.emit('WARNING', 'Selection is ambiguous', source='molsysmt.select')
 ```
+
+`Manager.emit` and `smonitor.emit` return previews by default for disabled
+and below-threshold calls. With `preview_filtered=False` those calls return
+`{}` and skip preview construction. Capture-policy validation still applies.
+Silenced sources retain their existing behavior.
+[Filtered event costs](implementation_plan.md#filtered-event-cost)
+
+### Compare two saved attempts
+
+```python
+from smonitor.guidance import compare_attempt_guidance
+
+result = compare_attempt_guidance(
+    "session.json", "rules.json",
+    previous_correlation_id="attempt-42", correlation_id="attempt-43",
+    allowed_cause_codes={"MYLIB-UNIT-001"},
+)
+```
+
+Supply `previous_path` for a separate earlier bundle. Optional `events_path`
+and `previous_events_path` specify the corresponding event files. The
+application can pass `retry_check="passed"` or `retry_check="failed"`
+after verifying the result. The [comparison schema and evidence limits](../docs/content/user/audit-cli.md#compare-a-failure-and-a-retry)
+apply to both Python and CLI output. Single-attempt queries continue to use
+`evaluate_bundle_guidance` and `smonitor.bundle-guidance@1`.
 
 ### resolve(message=None, *, code=None, extra=None, profile=None)
 

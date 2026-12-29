@@ -16,9 +16,6 @@ The table below is generated from front matter by
 
 <!-- generated: devguide_index -->
 
-| entry | status | issue | summary |
-| --- | --- | --- | --- |
-| [`filtered_event_cost.md`](filtered_event_cost.md) | `active` | [MolI/smonitor#55](https://git.uibcdf.org/MolI/smonitor/issues/55) | Reduce work for filtered diagnostics while preserving emit previews |
-| [`sentinel_attempt_evidence.md`](sentinel_attempt_evidence.md) | `active` | [MolI/smonitor#56](https://git.uibcdf.org/MolI/smonitor/issues/56) | Compare failure guidance and retry evidence for two selected attempts in Sentinel |
+_No entries._
 
 <!-- /generated -->

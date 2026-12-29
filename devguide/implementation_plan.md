@@ -15,7 +15,31 @@ to qualify the exact revision. Record partial checks separately.
 | Report cost | `284ee10` | Reproduce the [report measurement](#report-measurement) and check ranking ties, bounded recent lists and bundle consistency. |
 | Structured redactions | `a78e7ee`, `fc6ba32` for MolI/smonitor#52 | Search fresh file and directory exports for synthetic labels and compare captures with different omissions. |
 | Retained history | `e8b7904`, `75b595f` for MolI/smonitor#53–54 | Preserve delivery and old rows on copy failure. Edit a snapshot during another write and verify later evidence. See [retention and read cost](#retention-and-read-cost). |
+| Filtered events | `de39df8` for MolI/smonitor#55 | Keep the preview by default. Measure [filtered event cost](#filtered-event-cost) and verify outer errors still reach handlers. |
+| Attempt guidance | `ee9e758` for MolI/smonitor#56 | Compare one or two captures with combined omissions. Verify the [retry result](#molsysmt-retry-check) independently. |
 | Sentinel | [Session audit](#molsysmt-session-audit) | Record the exact software revisions, output agreement and evidence gaps. A second maintainer must record an independent replay before closing the adoption check. |
+
+### Filtered event cost
+
+Use the [event benchmark](../benchmarks/event_cost.py) from `de39df8` for
+both revisions. Run `PYTHONPATH="$checkout" python -B "$script"` with
+absolute paths in a new process for each run. The following ranges cover
+two runs per revision on Linux with Python 3.14.10 in base, candidate,
+candidate, base order. Each run takes the median CPU time per operation
+across five samples on a shared host.
+
+| Operation | `0d1744d` µs | `de39df8` µs |
+| --- | ---: | ---: |
+| Below threshold with preview | 20.09–20.33 | 16.15–16.29 |
+| Below threshold with `preview_filtered=False` | Unavailable | 1.08–1.22 |
+| Filtered exception in `@signal` | 43.52–48.30 | 10.42–10.62 |
+| Warning without retention | 23.51–24.23 | 18.53–19.63 |
+| Warning with retention | 33.38–34.08 | 29.05–30.60 |
+
+The exception case includes raising and catching a controlled exception.
+It preserves formatting and resolution callbacks before deciding whether
+to construct the event. The explicit preview opt-out can skip those
+callbacks for filtered emissions. Measure handlers and I/O separately.
 
 ### Report measurement
 
@@ -88,6 +112,24 @@ Build on the profiling policy and local history in the `0.26.0` checkpoint.
 | Bound the cost of profiling distinct names. | A caller can opt into a cap. Retained series keep their measurements, and CLI and HTML report evidence affected by omitted samples. Measure capture CPU, export cost and retained series in a real MolSysMT workflow. |
 | Publish complete history checkpoints. | Python and CLI exports can publish a single bundle atomically. Concurrent readers see a complete generation, a failed write preserves it, and replacing it requires an explicit overwrite. |
 | Make a real audit reproducible by maintainers. | One command runs and checks a representative MolSysSuite workflow, preserves separate scientific, diagnostic and profiling results, and produces a Sentinel history. Validate the documented flow with maintainers during adoption. |
+
+### MolSysMT retry check
+
+Use the same local trajectory, environment and thread limits as the
+[session audit](#molsysmt-session-audit). Choose a new private output path.
+
+```bash
+python -B benchmarks/sentinel_molsysmt_retry.py "$trajectory" "$retry_dir"
+```
+
+The control uses the first 32 structures. It expects the invalid 8 ps
+cutoff to raise `MSM-ERR-ARG-001`. It then compares the corrected 0.8 nm
+contact map with the 8 angstrom reference, element by element. The
+comparison command reads a temporary rich capture from that session.
+Check the output digests in `scientific.json`, the selected rule in
+`retry.json` and the offline view in `retry.html`. The control requires
+the threshold action to occur only in the first attempt. Its independent
+array comparison supplies the retry check.
 
 ### MolSysMT session audit
 

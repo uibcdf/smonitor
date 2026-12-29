@@ -179,6 +179,53 @@ Exit status `0` means the command processed the evidence, including a
 result with no matches. Unreadable rules or invalid inputs return `2`
 with a catalog diagnostic on stderr. Use a rich bundle for this command.
 
+### Compare a failure and a retry
+
+Give each attempt its own opaque correlation ID when recording diagnostics.
+If both attempts are in one capture, select them from that file. For example,
+after checking that the corrected contact map equals a known reference, run
+
+```bash
+smonitor guidance session.json --rules contacts-guidance.json \
+  --previous-correlation-id attempt-42 --correlation-id attempt-43 \
+  --retry-check passed --out retry.html
+```
+
+For separate captures, use the retry as the positional input. Supply each
+JSONL file explicitly if its rows are needed.
+
+```bash
+smonitor guidance retry/bundle.json --events retry/events.jsonl \
+  --previous failed/bundle.json --previous-events failed/events.jsonl \
+  --rules contacts-guidance.json --previous-correlation-id attempt-42 \
+  --correlation-id attempt-43 --allow-cause-code MYLIB-UNIT-001
+```
+
+The command writes `smonitor.attempt-guidance@1` JSON to stdout. Optional
+`--out` creates a new offline page from the same result. Only the rules
+observed in the selected attempts appear, once per rule in file order.
+`observed` is `previous_only`, `both`, or `current_only`. Each rule has
+separate lists of reported cause codes for `previous` and `current`.
+Both lists default to empty. Repeat `--allow-cause-code` for each approved
+exact `extra.cause_code` value. Use rules and approved codes suitable for
+the intended audience. Free text and exception chains stay in the capture.
+
+Inspect `coverage.previous.status` and `coverage.current.status` alongside
+the counts. Both inputs honor the combined omissions before selection.
+
+| Status | Meaning |
+| --- | --- |
+| `matched` | At least one local rule matched. |
+| `redacted` | A capture policy hides a required field. |
+| `no_evidence` | No row or incident sample was selected. Check the IDs and retained window. |
+| `no_visible_selectors` | The selection lacks a complete code, source and argument. |
+| `no_match` | At least one complete selector was visible and none matched a local rule. |
+
+Supply `--retry-check passed` or `--retry-check failed` only after a
+separate check of the actual result. Omitting it yields `not_provided`,
+even if the retry has no recorded diagnostics. Exit status reports whether
+SMonitor processed the comparison. The command never runs the operation.
+
 ## Configuration scope
 
 Use `--config-path` to select a project when running `--validate-config`,
