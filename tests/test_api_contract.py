@@ -11,13 +11,23 @@ def test_public_exports_contract():
         "resolve",
         "report",
         "signal",
+        "CapturePolicy",
+        "CapturePolicyError",
+        "METADATA_ONLY",
+        "diagnostic_scope",
+        "get_capture_policy",
         "get_manager",
         "observe_diagnostics",
         "export_bundle",
         "collect_bundle",
+        "collect_identity_bundle",
+        "export_identity_bundle",
+        "compare_bundles",
+        "format_bundle_comparison_markdown",
         "integrations",
     }
     assert expected.issubset(set(smonitor.__all__))
+    assert all(hasattr(smonitor, name) for name in expected)
 
 
 def test_configure_emit_resolve_report_contract():

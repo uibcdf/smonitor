@@ -153,18 +153,35 @@ def _exercise_collective_error_path(tmp_path, capsys, *, fresh_smonitor, profile
         corrected_distance = puw.quantity(1.0, "nanometer", form="pint")
         capsys.readouterr()
 
-        with smonitor.diagnostic_scope(
-            smonitor.CapturePolicy(),
-            safe_extra={
-                "correlation_id": INVALID_QUANTITY_CORRELATION,
-                "pilot_marker": "synthetic-support-marker",
-            },
+        # This exception is observed at the throwing signal. Approve its
+        # emission-only label explicitly, without copying the exception text.
+        approved_source = "argdigest.core.registry.run"
+        with (
+            smonitor.observe_diagnostics(
+                operation_id=INVALID_QUANTITY_CORRELATION,
+                providers=["argdigest"],
+                sources=[approved_source],
+            ) as failing_attempt,
+            smonitor.diagnostic_scope(
+                smonitor.CapturePolicy(),
+                safe_extra={
+                    "correlation_id": INVALID_QUANTITY_CORRELATION,
+                    "pilot_marker": "synthetic-support-marker",
+                },
+            ),
         ):
             with pytest.raises(argdigest.DigestValueError) as caught:
                 _accept_distance(wrong_distance)
 
         diagnostic_code = caught.value.code
         assert diagnostic_code == INVALID_QUANTITY_CODE
+        receipt = failing_attempt.snapshot()
+        assert receipt["operation_id"] == INVALID_QUANTITY_CORRELATION
+        assert receipt["coverage"] == "complete"
+        assert receipt["events"] == [
+            {"code": diagnostic_code, "source": approved_source, "level": "ERROR"}
+        ]
+        assert "synthetic-support-marker" not in json.dumps(receipt)
         console_output = capsys.readouterr().err
         if profile == "user":
             assert "distance" in console_output and "[L]" in console_output
@@ -186,15 +203,23 @@ def _exercise_collective_error_path(tmp_path, capsys, *, fresh_smonitor, profile
         support_bundle = json.loads(support_text)
 
         start = len(manager.recent_events())
-        with smonitor.diagnostic_scope(
-            smonitor.CapturePolicy(), safe_extra={"correlation_id": "unit-pilot-corrected"}
+        with (
+            smonitor.observe_diagnostics(
+                operation_id="unit-pilot-corrected", providers=["argdigest"]
+            ) as corrected_attempt,
+            smonitor.diagnostic_scope(
+                smonitor.CapturePolicy(), safe_extra={"correlation_id": "unit-pilot-corrected"}
+            ),
         ):
             assert _accept_distance(corrected_distance) is corrected_distance
+        assert corrected_attempt.snapshot()["coverage"] == "complete"
+        assert corrected_attempt.snapshot()["events"] == []
         assert all(event["code"] != diagnostic_code for event in manager.recent_events()[start:])
 
         record = _diagnostic_attempt(
             diagnostics_path, diagnostic_code, INVALID_QUANTITY_CORRELATION, profile=profile
         )
+        assert record["source"] == approved_source
         assert record["extra"]["argname"] == "distance"
         assert record["normalized"]["caller"].endswith("_accept_distance")
         assert any(

@@ -112,6 +112,13 @@ The [collective test module](../tests/e2e/test_collective_error_path.py) runs th
 same scenario with fresh imports and in a dedicated pytest subprocess that keeps
 SMonitor's installed observer attached. The subprocess verifies that the
 corrected quantity is accepted without another `ARG-ERR-VAL-001` diagnostic.
+
+The current test also captures an operation receipt for each attempt.
+It explicitly approves the emission source `argdigest.core.registry.run`,
+checks that the failing receipt agrees with the JSON stream without
+retaining the support marker, then requires an empty, complete receipt
+for the corrected quantity. These assertions apply from the scoped
+observer change onward.
 The parent requires a passing pytest outcome and a complete artifact that passes
 SMonitor's diagnostic policy with `require_diagnostics=True`. It checks that
 the code appears in the test's call phase with the invalid quantity's
