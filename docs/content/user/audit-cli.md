@@ -46,6 +46,53 @@ smonitor history reports --reference 2026-11-26 --serve
 See [offline HTML reports](bundles-and-export.md#offline-html-reports) for reports
 that include a separate event file.
 
+## Find bottlenecks in selected calls
+
+Use [selected-call observations](../developer/observation.md#find-repeated-work-in-sentinel)
+saved after the scope closes. The example there creates the following two inputs.
+
+```bash
+smonitor bottlenecks after.json --limit 5
+smonitor bottlenecks after.json --previous before.json --metric calls --out calls.html
+smonitor bottlenecks after.json --previous before.json --metric wall --out elapsed.html
+smonitor bottlenecks after.json --previous before.json --metric cpu --out cpu.html
+```
+
+The command writes `smonitor.bottlenecks@1` JSON to stdout. Optional `--out`
+writes a new offline Sentinel page. The default metric is wall time for
+timed observations and call count for count-only observations. CPU time
+measures the observed thread. All clocks include monitoring overhead.
+Concurrent durations can overlap.
+
+For a single observation, start with the largest totals. In a comparison,
+start with the largest increases. `--limit` selects 1–64 rows per table
+after ranking, with a default of 10. The JSON counts omitted rows.
+
+| Ranking | How to read it |
+| --- | --- |
+| `functions` | Self time excludes selected children on the same thread. Unobserved work remains charged to the enclosing function. |
+| `dependencies` | Inclusive time groups calls by nearest selected parent and target. Nested rows overlap. Enable `track_dependencies=True` when capturing. |
+
+For example, 10 calls averaging 6 ms cost 60 ms. If 30 calls now average
+7 ms, the increase is 150 ms. At the previous mean, 20 extra calls account
+for 120 ms. The extra 1 ms across the 30 current calls accounts for 30 ms.
+Inspect the caller for duplicated work first. Confirm the effect by rerunning
+the same workload after any change.
+
+The JSON uses nanoseconds. In each timed `change`, `volume_effect_ns`
+prices the change in call count at the previous mean and rounds it to
+nanoseconds. `cost_effect_ns` is the remainder of `delta_ns`. Both effects
+are null if one side has zero calls. The `calls` metric reports only
+`delta_calls`. These effects describe the measurement. They cannot establish
+why a call became slower.
+
+Both observations must use the same explicit workload ID, target labels
+and kinds, identity mode, thread scope, timing mode and dependency setting.
+`insufficient_evidence` gives the reason for a missing ranking, including
+incomplete scopes. `no_calls` means no selected calls occurred. Processed
+results return exit status 0. Invalid inputs return 2 with a catalog
+diagnostic. For P95 summaries in ordinary bundles, use the command below.
+
 ## Compare saved profiling timings
 
 Use `--profiling` to select the JSON comparison of two rich bundles,

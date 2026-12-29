@@ -17,7 +17,8 @@ report = observation.report()
 ```
 
 `observe_calls(targets, *, identity="code", threads="current", mode="timings",
-tool_id=3, max_events=100000, max_threads=64, max_depth=128)` returns a single-use
+tool_id=3, max_events=100000, max_threads=64, max_depth=128,
+track_dependencies=False, workload_id=None)` returns a single-use
 context manager. Target labels are caller-approved ASCII identifiers of at most
 64 characters. Supply at most 64 synchronous Python functions, bound methods,
 code objects or `NativeCallTarget` selections. Generator/coroutine targets are
@@ -91,6 +92,69 @@ The interpreter event and callback contracts are documented in
 [Python's monitoring reference](https://docs.python.org/3.14/library/sys.monitoring.html).
 GC snapshot and callback semantics follow the
 [GC reference](https://docs.python.org/3.14/library/gc.html).
+
+## Find repeated work in Sentinel
+
+Choose the operation and the dependencies you want to distinguish.
+For a small example, compare a calculation that reuses an intermediate
+result with one that repeats the same work. Run this in a private directory.
+
+```python
+import json
+from smonitor.profiling import analyze_bottlenecks, observe_calls
+
+
+def total(values):
+    return sum(values)
+
+
+def calculate(values, repeat):
+    first = total(values)
+    return first + (total(values) if repeat else first)
+
+
+def measure(repeat):
+    with observe_calls(
+        {"analysis": calculate, "sum": total},
+        track_dependencies=True,
+        workload_id="integer-sum.v1",
+    ) as scope:
+        result = calculate(range(1000), repeat)
+    assert result == 999000
+    return scope.report()
+
+
+baseline = measure(False)
+current = measure(True)
+for name, report in (("before", baseline), ("after", current)):
+    with open(name + ".json", "x", encoding="utf-8") as stream:
+        json.dump(report, stream)
+
+change = analyze_bottlenecks(current, previous=baseline, metric="calls")
+assert change["dependencies"][0]["change"]["delta_calls"] == 1
+```
+
+Open the [offline comparison](../user/audit-cli.md#find-bottlenecks-in-selected-calls)
+to see the additional call from `analysis` to `sum`. This short example
+demonstrates counting. Repeat real workloads after warm-up before interpreting
+timing differences. Check the scientific output independently.
+
+The optional `dependencies` array in `smonitor.call-observation@1` aggregates
+completed calls across threads. Each entry links a target to its closest
+selected parent on the same thread. A null parent marks a selected root.
+Recursion can link a target to itself. Intervening unselected code remains
+invisible. Each entry records calls, unwinds and inclusive wall and thread
+CPU clocks. At most 64 × 65 pairs are possible, including roots. Aggregates
+retain labels only. The default observer omits the array.
+
+For comparisons, give both scopes the same `workload_id` only when the
+inputs and requested work agree. Use 1–128 ASCII letters, digits, dots,
+underscores or hyphens, beginning with a letter or digit. Keep a stable
+label for each selected implementation. With shared decorators,
+`inspect.unwrap` can select the wrapped Python body, or use callable
+identity as described above. Reports cannot verify what a label denotes.
+Keep original reports private because they contain thread identifiers and
+any supplied workload ID. Review target labels before sharing a ranking.
 
 ## Linux process-family samples
 

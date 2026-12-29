@@ -3,10 +3,23 @@
 import json
 import sys
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
 from smonitor import cli, profiling
+
+
+@pytest.mark.skipif(not hasattr(sys, "monitoring"), reason="CPython 3.12+ capability")
+def test_published_bottleneck_example_runs_in_a_fresh_directory(tmp_path, monkeypatch, capsys):
+    guide = Path(__file__).parents[1] / "docs/content/developer/observation.md"
+    section = guide.read_text(encoding="utf-8").split("## Find repeated work in Sentinel\n", 1)[1]
+    example = section.split("```python\n", 1)[1].split("```", 1)[0]
+    monkeypatch.chdir(tmp_path)
+    exec(compile(example, str(guide), "exec"), {})
+    assert _run(monkeypatch, "after.json", "--previous", "before.json", "--metric", "calls") == 0
+    (row,) = json.loads(capsys.readouterr().out)["dependencies"]
+    assert (row["parent"], row["target"], row["calls"]) == ("analysis", "sum", 2)
 
 
 def _capture(calls=10, mean=6):
