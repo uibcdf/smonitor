@@ -69,7 +69,8 @@ def test_redacting_fingerprint_preserves_other_dimensions(repeated_incident):
             assert section[key] == original[key]
 
 
-def test_source_and_tag_omissions_cover_slow_signal_projections_only():
+@pytest.mark.parametrize("tag_path", ["tags", "extra.signal_tags"])
+def test_source_and_tag_omissions_cover_slow_signal_projections_only(tag_path):
     manager = smonitor.configure(handlers=[], event_buffer_size=1)
     manager.emit(
         "WARNING",
@@ -77,9 +78,9 @@ def test_source_and_tag_omissions_cover_slow_signal_projections_only():
         code="SMONITOR-SIGNAL-SLOW",
         source="lab.source_marker",
         tags=["synthetic-tag"],
-        extra={"duration_ms": 100},
+        extra={"duration_ms": 100, "signal_tags": ["synthetic-tag"]},
     )
-    bundle = smonitor.collect_bundle(redact_fields=["source", "tags"])
+    bundle = smonitor.collect_bundle(redact_fields=["source", tag_path])
     for section in (bundle["report"], bundle["triage"]):
         (slow,) = section["slow_signals_recent"]
         assert slow["source"] == slow["signal_tags"] == "***"

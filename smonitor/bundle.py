@@ -122,6 +122,12 @@ def _sanitize_event(
             _redact_path(sanitized, f"human_summary.{field}", replacement=None)
     code = event.get("code")
     deferred = isinstance(code, str) and code in _DEFERRED_SUMMARY_CODES
+    if code == "SMONITOR-SIGNAL-SLOW" and (
+        "tags" in redact_fields or "extra.signal_tags" in redact_fields
+    ):
+        # The signal decorator writes the same tags at both paths.
+        _redact_path(sanitized, "tags")
+        _redact_path(sanitized, "extra.signal_tags")
     for field in redact_fields:
         _redact_path(sanitized, field)
         if deferred and field in {"level", "code", "message", "source", "fingerprint"}:
