@@ -88,6 +88,17 @@ def measure(repetitions=4000):
     options = {"default": {}, "counts": {"mode": "counts"}}
     if "track_dependencies" in signature(CallObservation).parameters:
         options["tracked"] = {"track_dependencies": True}
+        options["counts_tracked"] = {"mode": "counts", "track_dependencies": True}
+        # The same script can measure revisions predating single-clock modes.
+        try:
+            observe_calls(targets, mode="wall")
+        except profiling.ObservationError as error:
+            if error.code != "SMONITOR-OBSERVATION-INVALID":
+                raise
+        else:
+            for mode in ("wall", "cpu"):
+                options[mode] = {"mode": mode}
+                options[f"{mode}_tracked"] = {"mode": mode, "track_dependencies": True}
     if hasattr(profiling, "discover_calls"):
         options["discovery"] = {}
     results = {}

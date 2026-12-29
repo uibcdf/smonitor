@@ -41,7 +41,53 @@ def _compare(destination, name, current, previous, metric):
     return data
 
 
-def _discover(destination, summarize, reference, counts):
+def _compare_modes(destination, targets, measure, trials):
+    """Balance position and immediate predecessor for all five conditions."""
+    from smonitor.profiling import analyze_bottlenecks, observe_calls
+
+    modes = ("plain", "counts", "wall", "cpu", "timings")
+    orders = [
+        [modes[(start + offset) % len(modes)] for offset in (0, 1, -1, 2, -2)]
+        for start in range(len(modes))
+    ]
+    orders += [order[::-1] for order in orders]
+    samples = {mode: [] for mode in modes}
+    captures = {}
+    reference = None
+    for order in orders:
+        for mode in order:
+            if mode == "plain":
+                samples[mode].append(measure(nullcontext()))
+                continue
+            scope = observe_calls(targets, mode=mode, track_dependencies=True)
+            samples[mode].append(measure(scope))
+            report = scope.report()
+            ranking = analyze_bottlenecks(report)
+            expected = {"counts": "calls", "timings": "wall"}.get(mode, mode)
+            if ranking["status"] != "available" or ranking["metric"] != expected:
+                raise RuntimeError("The recorded mode could not be ranked")
+            (thread,) = report["threads"]
+            signature = (
+                {name: (row["calls"], row["unwinds"]) for name, row in thread["targets"].items()},
+                {
+                    (row["parent"], row["target"]): (row["calls"], row["unwinds"])
+                    for row in report["dependencies"]
+                },
+            )
+            if reference is None:
+                reference = signature
+            elif signature != reference:
+                raise RuntimeError("Selected calls or dependencies changed between modes")
+            captures[mode] = report
+    for mode, report in captures.items():
+        (destination / f"mode-{mode}.json").write_text(
+            json.dumps(report, indent=2) + "\n", encoding="utf-8"
+        )
+    results = {"analyses_per_scope": trials, "orders": orders, "cpu_ns_per_analysis": samples}
+    (destination / "modes.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+
+
+def _discover(destination, summarize, reference, counts, *, compare_modes):
     import numpy as np
 
     from smonitor.profiling import discover_calls, observe_calls
@@ -77,10 +123,12 @@ def _discover(destination, summarize, reference, counts):
     (destination / "cost.json").write_text(json.dumps(control, indent=2) + "\n", encoding="utf-8")
     print("Selected functions", len(targets), "of", report["coverage"]["candidates"])
     print("Process CPU ns per analysis", cpu)
+    if compare_modes:
+        _compare_modes(destination, targets, measure, trials)
     return targets
 
 
-def run(trajectory, destination, structures, repetitions, *, discover=False):
+def run(trajectory, destination, structures, repetitions, *, discover=False, compare_modes=False):
     import molsysmt as msm
     import numpy as np
 
@@ -114,7 +162,7 @@ def run(trajectory, destination, structures, repetitions, *, discover=False):
     if reference.shape != (structures, 5, 5) or reference.dtype.kind != "b":
         raise ValueError("Unexpected reference contact map")
     if discover:
-        targets = _discover(destination, summarize, reference, counts)
+        targets = _discover(destination, summarize, reference, counts, compare_modes=compare_modes)
     else:
         targets = {
             "analysis.summarize": summarize,
@@ -181,9 +229,19 @@ if __name__ == "__main__":
     parser.add_argument("--structures", type=int, default=32)
     parser.add_argument("--repetitions", type=int, default=12)
     parser.add_argument("--discover", action="store_true", help="Select functions by package")
+    parser.add_argument(
+        "--compare-modes", action="store_true", help="Measure all modes on one discovered selection"
+    )
     args = parser.parse_args()
+    if args.compare_modes and not args.discover:
+        parser.error("--compare-modes requires --discover")
     if not args.trajectory.is_file() or min(args.structures, args.repetitions) < 1:
         parser.error("Provide a local fixture and positive structure and repetition counts")
     run(
-        args.trajectory, args.destination, args.structures, args.repetitions, discover=args.discover
+        args.trajectory,
+        args.destination,
+        args.structures,
+        args.repetitions,
+        discover=args.discover,
+        compare_modes=args.compare_modes,
     )
