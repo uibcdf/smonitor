@@ -16,6 +16,8 @@ The table below is generated from front matter by
 
 <!-- generated: devguide_index -->
 
-_No entries._
+| entry | status | issue | summary |
+| --- | --- | --- | --- |
+| [`sentinel_bottlenecks.md`](sentinel_bottlenecks.md) | `active` | [MolI/smonitor#57](https://git.uibcdf.org/MolI/smonitor/issues/57) | Rank selected functions and dependencies by measured cost in Sentinel |
 
 <!-- /generated -->
