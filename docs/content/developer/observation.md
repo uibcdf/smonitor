@@ -57,10 +57,17 @@ and native calls cannot become targets.
 
 By default `metric="wall"` ranks by elapsed time after subtracting nested
 eligible functions. Use `"cpu"` for the equivalent thread CPU time or
-`"calls"` for counts alone. Unselected work remains in the enclosing time.
+`"calls"` for counts alone. Discovery reads only the requested clock at
+each selected entry and exit. Count mode skips both per-call clocks.
+Unselected work remains in the enclosing time.
+
 Discovery observes Python starts throughout the interpreter, even outside the
-requested packages. Keep the exploratory interval short. Use the focused
-measurement and a separate run without monitoring to evaluate cost.
+requested packages. It checks the executing module on each entry and reuses
+up to 256 package membership decisions for the duration of the scan. Later
+modules are still checked when this cache fills. Keep the exploratory
+interval short. For a performance comparison, use the same SMonitor version
+and the same focused targets in both runs. Measure separately without
+monitoring to check the effect on the application.
 
 Read the results after leaving the scope.
 

@@ -19,7 +19,40 @@ to qualify the exact revision. Record partial checks separately.
 | Attempt guidance | `ee9e758` for MolI/smonitor#56 | Compare one or two captures with combined omissions. Verify the [retry result](#molsysmt-retry-check) independently. |
 | Selected call costs | `8dca858`, `75a02e6` for MolI/smonitor#57 | Reconcile parent and child clocks, isolate an extra call and repeat the [contact analysis](#selected-call-control). |
 | Call discovery | `ab4f32d`, `ff05793` for MolI/smonitor#60 | Find late candidates, withhold partial rankings and [repeat the control using package names](#automatic-call-discovery). |
+| Discovery cost | `d5a2022` for MolI/smonitor#61 | [Compare both revisions](#discovery-cost) and verify counts, clock choice and recursive attribution. |
 | Sentinel | [Session audit](#molsysmt-session-audit) | Record the exact software revisions, output agreement and evidence gaps. A second maintainer must record an independent replay before closing the adoption check. |
+
+### Discovery cost
+
+Use [the same benchmark](../benchmarks/discovery_cost.py) from `d5a2022`
+with each checkout. Run from outside the checkouts, using absolute paths
+for the selected source directory and the script.
+
+```bash
+PYTHONPATH="$checkout" python -B "$script"
+```
+
+On Linux with CPython 3.14.10, the following ranges cover two fresh
+interpreters per revision in base, candidate, candidate, base order.
+The script reports median process CPU per operation in nanoseconds
+across five scopes. It times the operation and the observer callbacks.
+Scope setup, shutdown and ranking fall outside these intervals.
+
+| Operation | Repetitions per scope | `8d7bbd7` ns | `d5a2022` ns |
+| --- | ---: | ---: | ---: |
+| Nested pair, wall time | 2,000 | 20,377–21,156 | 6,239–6,252 |
+| Nested pair, thread CPU | 2,000 | 20,365–21,279 | 9,945–10,106 |
+| Nested pair, counts | 2,000 | 12,488–12,505 | 5,164–5,232 |
+| Pair plus 48 unrelated calls, wall time | 1,000 | 56,666–57,897 | 37,644–37,658 |
+| One unrelated call | 40,000 | 734 | 642–645 |
+
+Use the [automatic contact control](#automatic-call-discovery) in the
+same revision order to include setup, shutdown and ranking. Compare
+`cost.json` across fresh output directories. Verify the selected label
+set, each call and unwind count, coverage, selected relationships and
+each scientific digest. Ranking order and clock values may vary.
+The controls measure instrumentation overhead on this host. They do
+not establish a change to the underlying scientific algorithm.
 
 ### Automatic call discovery
 

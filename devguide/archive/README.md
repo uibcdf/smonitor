@@ -36,6 +36,7 @@ The table below is generated from front matter by
 | [`conda_provider_2_3_review.md`](conda_provider_2_3_review.md) | `resolved` | [uibcdf/smonitor#58](https://github.com/uibcdf/smonitor/issues/58) | Adopt provider v2.3.0 with inspection before exact-file upload. |
 | [`declaration_only_diagnostic_bundle.md`](declaration_only_diagnostic_bundle.md) | `resolved` | [uibcdf/smonitor#48](https://github.com/uibcdf/smonitor/issues/48) | Emit catalog diagnostics without bootstrapping application policy. |
 | [`detached_event_snapshots.md`](detached_event_snapshots.md) | `resolved` | [MolI/smonitor#54](https://git.uibcdf.org/MolI/smonitor/issues/54) | Detach diagnostic snapshots from mutable retained history |
+| [`discovery_cost.md`](discovery_cost.md) | `resolved` | [MolI/smonitor#61](https://git.uibcdf.org/MolI/smonitor/issues/61) | Reduce automatic discovery overhead while preserving call attribution |
 | [`documented_signal_keyword.md`](documented_signal_keyword.md) | `resolved` | [uibcdf/smonitor#64](https://github.com/uibcdf/smonitor/issues/64) | Execute the quick-start decorator with its supported public signature. |
 | [`doi_badge_cites_molsysmt.md`](doi_badge_cites_molsysmt.md) | `resolved` | [uibcdf/smonitor#13](https://github.com/uibcdf/smonitor/issues/13) | The README DOI badge cites the MolSysMT archive. |
 | [`enforce_lowered_event_buffer_capacity.md`](enforce_lowered_event_buffer_capacity.md) | `resolved` | [uibcdf/smonitor#41](https://github.com/uibcdf/smonitor/issues/41) | Enforce a lowered event-buffer capacity on retained history |

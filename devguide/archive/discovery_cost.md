@@ -1,13 +1,13 @@
 ---
 summary: Reduce automatic discovery overhead while preserving call attribution
 issue: MolI/smonitor#61
-status: active
+status: resolved
 opened: 2026-12-29
-closed:
+closed: 2026-12-29
 verification: measured
 area: [sentinel, profiling]
-guard:
-normative:
+guard: tests/test_call_discovery.py::test_discovery_reads_only_the_requested_clock
+normative: docs/content/developer/observation.md
 blocked_by: []
 supersedes: []
 ---
@@ -45,3 +45,26 @@ Disabling all future entry events for an initially unrelated code object
 can miss the same code running later in an approved namespace. A decorated
 function can carry a different module name from its executing globals.
 Sampling entries would change call counts and the meaning of the budgets.
+
+## Resolution
+
+At `8d7bbd7` the guard observed four reads of each clock for two nested
+calls in either timing mode. Commit `d5a2022` reads only the requested
+clock. The guard checks the exact number of reads and both nested times.
+The count-only case requires zero clock reads during the calls. Selected
+children subtract their elapsed time from the immediate selected parent,
+including in recursion. The existing focused observer keeps both clocks.
+
+The callback checks the executing module on every entry. A bounded
+dictionary local to that callback avoids repeated package prefix tests.
+New modules remain eligible even when the dictionary fills. Each selected
+call still checks the current capture policy. Tests exercise code used
+under different globals and a restriction introduced after selection.
+
+As measured with
+`PYTHONPATH="$checkout" python -B "$script"` using
+[`benchmarks/discovery_cost.py`](../../benchmarks/discovery_cost.py)
+from `d5a2022`, the wall-mode pair fell from 20,377–21,156 to 6,239–6,252
+ns of process CPU. Adding 48 unrelated calls reduced the relative gain.
+See the [full procedure](../implementation_plan.md#discovery-cost) for
+both revisions, the mixed case and the application control.
