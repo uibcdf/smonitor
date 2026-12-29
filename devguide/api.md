@@ -89,6 +89,22 @@ and below-threshold calls. With `preview_filtered=False` those calls return
 Silenced sources retain their existing behavior.
 [Filtered event costs](implementation_plan.md#filtered-event-cost)
 
+### Analyze selected calls
+
+`smonitor.profiling.observe_calls` accepts `track_dependencies=True` to
+aggregate selected parents and targets and `workload_id` for a comparable
+scope. Both fields are optional. The default observation and regular
+signal and span collection retain their existing schemas.
+
+`smonitor.profiling.analyze_bottlenecks(observation, *, previous=None,
+metric=None, limit=10)` accepts closed observation reports or local JSON
+paths. This is an offline query. Its result uses
+`smonitor.bottlenecks@1`. Target rankings use selected-exclusive times.
+Dependency rankings use inclusive times. Check `status` before reading
+either ranking and use the independent workload output for correctness.
+[Collection example](../docs/content/developer/observation.md#find-repeated-work-in-sentinel)
+and [result semantics](../docs/content/user/audit-cli.md#find-bottlenecks-in-selected-calls).
+
 ### Compare two saved attempts
 
 ```python

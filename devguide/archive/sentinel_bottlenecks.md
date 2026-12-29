@@ -1,13 +1,13 @@
 ---
 summary: Rank selected functions and dependencies by measured cost in Sentinel
 issue: MolI/smonitor#57
-status: active
+status: resolved
 opened: 2026-12-28
-closed:
-verification: inspected
+closed: 2026-12-29
+verification: reproduced
 area: [sentinel, profiling]
-guard:
-normative:
+guard: tests/test_bottlenecks.py::test_same_dependency_in_two_branches_identifies_only_the_repeated_work
+normative: docs/content/developer/observation.md
 blocked_by: []
 supersedes: []
 ---
@@ -43,3 +43,19 @@ Multiplying a P95 by the number of calls cannot yield a measured total.
 Summing inclusive times counts nested work more than once. A selected
 ancestor can be separated from its selected child by unobserved functions.
 The relationship alone cannot establish the direct caller or a root cause.
+
+## Resolution
+
+The initial test rejected the new arguments at `2688d69`. Commit
+`8dca858` adds bounded opt-in aggregates as selected calls finish on each
+thread. Commit `75a02e6` compares two closed scopes and exposes the
+rankings through Python, JSON and offline HTML. Interrupted or unmatched
+observations produce an explicit gap. The cost change separates extra
+calls at the previous mean from the effect of the new mean.
+
+The guard has the same target under two selected parents. The unchanged
+parent calls it five times. The other parent goes from one to three calls.
+With a display limit of one, the change ranking must identify that second
+parent and the two extra calls even though the unchanged branch has the
+larger current count. Separate exact-clock tests verify recursive and
+nested accounting. See the [measurement and replay](../implementation_plan.md#selected-call-control).

@@ -17,7 +17,39 @@ to qualify the exact revision. Record partial checks separately.
 | Retained history | `e8b7904`, `75b595f` for MolI/smonitor#53–54 | Preserve delivery and old rows on copy failure. Edit a snapshot during another write and verify later evidence. See [retention and read cost](#retention-and-read-cost). |
 | Filtered events | `de39df8` for MolI/smonitor#55 | Keep the preview by default. Measure [filtered event cost](#filtered-event-cost) and verify outer errors still reach handlers. |
 | Attempt guidance | `ee9e758` for MolI/smonitor#56 | Compare one or two captures with combined omissions. Verify the [retry result](#molsysmt-retry-check) independently. |
+| Selected call costs | `8dca858`, `75a02e6` for MolI/smonitor#57 | Reconcile parent and child clocks, isolate an extra call and repeat the [contact analysis](#selected-call-control). |
 | Sentinel | [Session audit](#molsysmt-session-audit) | Record the exact software revisions, output agreement and evidence gaps. A second maintainer must record an independent replay before closing the adoption check. |
+
+### Selected call control
+
+Use the same pinned fixture and thread limits as the
+[MolSysMT session audit](#molsysmt-session-audit). Choose a new private
+directory for the local observations. These are optional outputs.
+The ordinary regression suite generates its own evidence in memory.
+
+```bash
+python -B benchmarks/sentinel_molsysmt_bottlenecks.py "$trajectory" "$cost_dir"
+```
+
+The control measures 12 analyses of 32 structures in each scope. The
+baseline reuses the map when counting contacts. The second scope computes
+the map twice and the third restores reuse. Verify 12, 24 and 12 calls
+through `analysis.contacts` into `molsysmt.get_contacts`. Check the nested
+calls into `pyunitwizard.get_value`. Compare `bottlenecks.html` for wall
+time, `cpu.html` for thread CPU and `reuse.html` for the restored call count.
+All three digests in `scientific.json` must agree. The control tests the
+deliberate repeat in the driver. It makes no claim of redundant work
+inside MolSysMT or PyUnitWizard.
+
+For the observer cost, run `PYTHONPATH="$checkout" python -B "$script"`
+in fresh interpreters with the same
+[script](../benchmarks/selected_call_cost.py) from `8dca858`. Each run
+takes the median CPU time across five scopes of 4,000 nested pairs.
+In base, candidate, candidate, base order on Linux with Python 3.14.10,
+the default observer took 20.80–21.25 µs per pair at `2688d69` and
+18.80–19.93 µs at `8dca858`. With dependency tracking enabled the latter
+took 20.09–20.68 µs per pair. These shared-host observations include
+the two calls and their monitoring callbacks.
 
 ### Filtered event cost
 
