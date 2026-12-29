@@ -170,10 +170,12 @@ def render_discovery(result, output_path):
         )
     else:
         content = _ranking(result, dependency=False)
+        mode = "counts" if result["metric"] == "calls" else result["metric"]
         content += (
             "<section><h2>Measure the shortlist</h2><p>Discovery adds monitoring overhead. "
-            "Use <code>observe_calls(scan.targets(), track_dependencies=True)</code> "
-            "in the same process to check the selected calls. Compare the actual output "
+            f'Use <code>observe_calls(scan.targets(), mode="{mode}", track_dependencies=True)</code> '
+            "in the same process to keep this metric. Omit the mode for both clocks. "
+            "Compare the actual output "
             "before interpreting any speedup.</p></section>"
         )
     document = _page("Sentinel · Call discovery", subtitle, content, style=_STYLE)

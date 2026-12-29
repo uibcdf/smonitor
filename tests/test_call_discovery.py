@@ -42,6 +42,21 @@ def test_discovery_guide_runs_as_published(tmp_path, monkeypatch):
 
 
 @supported
+@pytest.mark.parametrize(
+    ("metric", "mode"), [("wall", "wall"), ("cpu", "cpu"), ("calls", "counts")]
+)
+def test_discovery_page_recommends_a_replay_with_the_same_metric(tmp_path, metric, mode):
+    app = _module("demo", "def work(): return 42")
+    with profiling.discover_calls(["demo"], metric=metric) as scan:
+        assert app["work"]() == 42
+    page = scan.write_html(tmp_path / "report.html").read_text(encoding="utf-8")
+    assert f'observe_calls(scan.targets(), mode="{mode}", track_dependencies=True)' in page
+    with profiling.observe_calls(scan.targets(), mode=mode, track_dependencies=True) as focused:
+        assert app["work"]() == 42
+    assert profiling.analyze_bottlenecks(focused.report())["metric"] == metric
+
+
+@supported
 def test_discovery_selects_late_hot_code_and_hands_off_without_wrapping():
     app = _module(
         "demo.analysis",
