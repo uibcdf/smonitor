@@ -85,8 +85,10 @@ def _code(target):
     return code
 
 
-class CallObservation:
-    """One finite selected-call scope. Use ``observe_calls`` to construct it."""
+class _CallMonitor:
+    """Common tool ownership, per-thread stack and clock accounting."""
+
+    _global_starts = False
 
     def __init__(
         self,
@@ -123,47 +125,9 @@ class CallObservation:
         ):
             if type(value) is not int or not 1 <= value <= limit:
                 _invalid(name)
-        if not isinstance(targets, Mapping) or not 1 <= len(targets) <= 64:
-            _invalid("targets")
         if max_threads * max_depth > 65536:
             _invalid("stack_budget")
-        self._targets = []
-        for label, target in targets.items():
-            if type(label) is not str or _TARGET_LABEL.fullmatch(label) is None:
-                _invalid("target_label")
-            if isinstance(target, NativeCallTarget):
-                if not isinstance(target.function, (BuiltinFunctionType, MethodDescriptorType)):
-                    _invalid("native_function")
-                function, receiver = target.function, target.receiver
-                bound = getattr(function, "__self__", None)
-                if bound is not None and not isinstance(bound, ModuleType):
-                    if receiver is not _ANY_RECEIVER and receiver is not bound:
-                        _invalid("native_receiver")
-                    receiver = bound
-                    function = inspect.getattr_static(type(bound), function.__name__, None)
-                    if not isinstance(function, MethodDescriptorType):
-                        _invalid("native_descriptor")
-                selected = _Target(label, _code(target.caller), function, receiver, True)
-            else:
-                if not isinstance(target, (FunctionType, MethodType, CodeType)):
-                    _invalid("python_function")
-                if identity == "callable" and isinstance(target, CodeType):
-                    _invalid("callable_identity")
-                function = target.__func__ if isinstance(target, MethodType) else target
-                receiver = target.__self__ if isinstance(target, MethodType) else _ANY_RECEIVER
-                selected = _Target(label, _code(target), function, receiver)
-            for previous in self._targets:
-                if selected.native != previous.native or selected.code is not previous.code:
-                    continue
-                if identity == "code" and not selected.native:
-                    _invalid("duplicate_code")
-                if selected.function is previous.function and (
-                    selected.receiver is previous.receiver
-                    or selected.receiver is _ANY_RECEIVER
-                    or previous.receiver is _ANY_RECEIVER
-                ):
-                    _invalid("overlapping_targets")
-            self._targets.append(selected)
+        self._targets = self._initial_targets(targets, identity)
         self.identity, self.threads, self.mode, self.tool_id = identity, threads, mode, tool_id
         self._max_events, self._max_threads, self._max_depth = max_events, max_threads, max_depth
         self._lock = threading.RLock()
@@ -353,6 +317,9 @@ class CallObservation:
             if state is not None:
                 self._end(state, ("native", id(code), offset), outcome)
 
+    def _start_event(self, code, offset):
+        self._dispatch(self._start, code, offset)
+
     def __enter__(self):
         if self._started:
             _invalid("single_use_scope")
@@ -370,11 +337,13 @@ class CallObservation:
         self._started = True
         events = monitoring.events
         callbacks = {
-            events.PY_START: lambda *a: self._dispatch(self._start, *a),
+            events.PY_START: self._start_event,
             events.PY_RETURN: lambda *a: self._dispatch(self._finish_python, *a, outcome="returns"),
             events.PY_UNWIND: lambda *a: self._dispatch(self._finish_python, *a, outcome="unwinds"),
         }
         global_events = events.PY_UNWIND
+        if self._global_starts:
+            global_events |= events.PY_START
         if self.identity == "callable" or self._native:
             callbacks[events.CALL] = lambda *a: self._dispatch(self._call, *a)
             global_events |= events.CALL
@@ -487,6 +456,62 @@ class CallObservation:
         self.stop()
         return False
 
+    def _complete(self):
+        return not (
+            self._errors
+            or self._dropped
+            or self._unmatched
+            or self._unknown_entries
+            or self._incomplete
+        )
+
+
+class CallObservation(_CallMonitor):
+    """One finite selected-call scope. Use ``observe_calls`` to construct it."""
+
+    @staticmethod
+    def _initial_targets(targets, identity):
+        if not isinstance(targets, Mapping) or not 1 <= len(targets) <= 64:
+            _invalid("targets")
+        selected_targets = []
+        for label, target in targets.items():
+            if type(label) is not str or _TARGET_LABEL.fullmatch(label) is None:
+                _invalid("target_label")
+            if isinstance(target, NativeCallTarget):
+                if not isinstance(target.function, (BuiltinFunctionType, MethodDescriptorType)):
+                    _invalid("native_function")
+                function, receiver = target.function, target.receiver
+                bound = getattr(function, "__self__", None)
+                if bound is not None and not isinstance(bound, ModuleType):
+                    if receiver is not _ANY_RECEIVER and receiver is not bound:
+                        _invalid("native_receiver")
+                    receiver = bound
+                    function = inspect.getattr_static(type(bound), function.__name__, None)
+                    if not isinstance(function, MethodDescriptorType):
+                        _invalid("native_descriptor")
+                selected = _Target(label, _code(target.caller), function, receiver, True)
+            else:
+                if not isinstance(target, (FunctionType, MethodType, CodeType)):
+                    _invalid("python_function")
+                if identity == "callable" and isinstance(target, CodeType):
+                    _invalid("callable_identity")
+                function = target.__func__ if isinstance(target, MethodType) else target
+                receiver = target.__self__ if isinstance(target, MethodType) else _ANY_RECEIVER
+                selected = _Target(label, _code(target), function, receiver)
+            for previous in selected_targets:
+                if selected.native != previous.native or selected.code is not previous.code:
+                    continue
+                if identity == "code" and not selected.native:
+                    _invalid("duplicate_code")
+                if selected.function is previous.function and (
+                    selected.receiver is previous.receiver
+                    or selected.receiver is _ANY_RECEIVER
+                    or previous.receiver is _ANY_RECEIVER
+                ):
+                    _invalid("overlapping_targets")
+            selected_targets.append(selected)
+        return selected_targets
+
     def report(self):
         """Return bounded primitive aggregates after the scope has closed."""
         if not self._closed:
@@ -512,15 +537,7 @@ class CallObservation:
                     "identity": self.identity,
                     "thread_scope": self.threads,
                     "mode": self.mode,
-                    "status": "incomplete"
-                    if (
-                        self._errors
-                        or self._dropped
-                        or self._unmatched
-                        or self._unknown_entries
-                        or self._incomplete
-                    )
-                    else "observed",
+                    "status": "observed" if self._complete() else "incomplete",
                     "callback_errors": self._callback_errors,
                     "observation_errors": self._errors,
                     "tool_released": self._released,

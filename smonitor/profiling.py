@@ -17,6 +17,7 @@ __all__ = [
     "span",
     "export_timeline",
     "observe_calls",
+    "discover_calls",
     "analyze_bottlenecks",
     "CallObservation",
     "NativeCallTarget",
@@ -25,6 +26,35 @@ __all__ = [
     "ProcessFamilyObservation",
     "linux_resource_snapshot",
 ]
+
+
+def discover_calls(
+    packages,
+    *,
+    metric="wall",
+    limit=10,
+    max_candidates=512,
+    max_events=100_000,
+    max_depth=128,
+    tool_id=3,
+):
+    """Discover synchronous Python calls in explicit packages on the current thread.
+
+    After exit, report() returns a bounded ranking and targets() supplies code
+    objects for a separate observe_calls scope. The operation runs only when
+    invoked by the caller.
+    """
+    from ._call_discovery import _CallDiscovery
+
+    return _CallDiscovery(
+        packages,
+        metric=metric,
+        limit=limit,
+        max_candidates=max_candidates,
+        max_events=max_events,
+        max_depth=max_depth,
+        tool_id=tool_id,
+    )
 
 
 def analyze_bottlenecks(observation, *, previous=None, metric=None, limit=10):

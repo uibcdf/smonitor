@@ -5,6 +5,14 @@ from html import escape
 from ._html_report import _page, _table, _write_document
 
 _METRICS = {"wall": "Wall time", "cpu": "Thread CPU time", "calls": "Call count"}
+_DISCOVERY_GAPS = {
+    "event_limit": "The call limit was reached. Shorten the workload or increase max_events.",
+    "candidate_limit": "Too many functions were encountered. Narrow the packages or increase max_candidates.",
+    "depth_limit": "Selected calls exceeded max_depth. Inspect recursion or choose a narrower scope.",
+    "ambiguous_code": "A code object ran under multiple namespaces. Select explicit targets instead.",
+    "capture_restricted": "The active diagnostic scope restricts automatic discovery.",
+    "observation_error": "Check the monitoring tool, callback clocks and scope cleanup.",
+}
 _REASONS = {
     "incomplete_observation": "Repeat the incomplete scope. Check observation limits, callback errors and open frames at exit.",
     "workload_unavailable": "Record both scopes with the same explicit workload ID.",
@@ -139,4 +147,31 @@ def render_bottlenecks(result, output_path):
                 "Repeat with the same inputs and verify the result after any change.</p></section>"
             )
     document = _page("Sentinel · Bottlenecks", subtitle, content, style=_STYLE)
+    return _write_document(output_path, document)
+
+
+def render_discovery(result, output_path):
+    """Render only the measured shortlist and scope coverage."""
+    coverage = result["coverage"]
+    subtitle = (
+        f"{_METRICS[result['metric']]} · Candidates {coverage['candidates']} · "
+        f"Recorded calls {coverage['recorded_calls']} · Skipped entries {coverage['skipped_entries']}"
+    )
+    if result["status"] == "insufficient_evidence":
+        advice = _DISCOVERY_GAPS[result["reason"]]
+        content = f"<section><h2>Insufficient evidence</h2><p>{advice}</p></section>"
+    elif result["status"] == "no_calls":
+        content = (
+            "<section><h2>No matching calls</h2><p>Check the package names and run the "
+            "synchronous Python operation on the thread that entered the scope.</p></section>"
+        )
+    else:
+        content = _ranking(result, dependency=False)
+        content += (
+            "<section><h2>Measure the shortlist</h2><p>Discovery adds monitoring overhead. "
+            "Use <code>observe_calls(scan.targets(), track_dependencies=True)</code> "
+            "in the same process to check the selected calls. Compare the actual output "
+            "before interpreting any speedup.</p></section>"
+        )
+    document = _page("Sentinel · Call discovery", subtitle, content, style=_STYLE)
     return _write_document(output_path, document)

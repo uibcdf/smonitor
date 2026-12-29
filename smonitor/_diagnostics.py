@@ -12,6 +12,10 @@ CODES = {
         "message": "Observation selection or bounds are invalid.",
         "user_hint": "Use supported targets, explicit scope and positive bounded limits.",
     },
+    "SMONITOR-DISCOVERY-INVALID": {
+        "message": "The call discovery scope or ranking options are invalid.",
+        "user_hint": "Supply 1–32 package names, wall, cpu or calls, a limit from 1 to 64 and a candidate budget from 1 to 4096.",
+    },
     "SMONITOR-OBSERVATION-UNSUPPORTED": {
         "message": "The requested observation backend is unavailable.",
         "user_hint": "Check the documented interpreter and operating-system capability boundary.",
