@@ -3,7 +3,26 @@
 [Issue tracking](ISSUE_TRACKING.md) records the internal tracker,
 GitHub issue mappings and recovery status.
 
-This folder collects developer documentation for `smonitor`.
+## Current development status
+
+The public baseline is [0.23.0](https://github.com/uibcdf/smonitor/releases/tag/0.23.0).
+The latest internal checkpoint reviewed here is
+[0.27.0](https://git.uibcdf.org/MolI/smonitor/src/tag/0.27.0) at `ae7dd11`.
+Its [candidate validation](implementation_plan.md#0270-candidate-validation)
+belongs to `8c3f8df`. Later source changes need their own evidence.
+
+- Start with the [current work and acceptance checks](implementation_plan.md#current-work).
+- See the [API review](api.md) and [event model](event_model.md) for
+  profile precedence, handler ownership and scoped catalog receipts.
+- Track [source validation and Sentinel replay](https://git.uibcdf.org/MolI/smonitor/issues/51)
+  separately from [consumer receiving](https://git.uibcdf.org/MolI/MolSysSuite/issues/159).
+- When switching revisions in an editable checkout, run
+  `python -B -m versioningit --write` before producing evidence. Compare
+  `smonitor.__version__` with `python -B -m versioningit` and record the full
+  Git commit. A tracked source change can leave the ignored build marker stale.
+
+The dated checkpoints that follow describe earlier revisions. For a new
+candidate use the [Linux validation procedure](../devtools/README.md#manual-linux-validation-on-ixtlilton).
 
 ## Development checkpoint (2026-11-30)
 
@@ -66,7 +85,7 @@ Ixtlilton run and policy adoption are recorded in the
 0) `../SPEC_SMONITOR.md` — Product scope, architecture, and roadmap decisions.
 1) `architecture.md` — High-level architecture and goals.
 2) `event_model.md` — The event schema and handler contract.
-3) `api.md` — Public API sketch and expected behavior.
+3) `api.md` — Public exports, behavior and review scope.
 4) `implementation_plan.md` — Phased implementation checklist.
 5) `integration_notes.md` — How to integrate with arg_digest, dep_digest, and MolSysMT.
 6) `../standards/SMONITOR_GUIDE.md` — Canonical guide to sync into ecosystem repos.
@@ -158,7 +177,7 @@ historical context live in `SPEC_SMONITOR.md`.
 
 ## Operational Stabilization Plan (Toward 1.0.0)
 1. Track stabilization fixes and the selected advances of Projects B and C in
-   [the implementation plan](implementation_plan.md#next-development-steps).
+   [the implementation plan](implementation_plan.md#current-work).
 2. Weekly operation loop:
    - review CI failures in SMonitor and integrated libraries,
    - review recurring incident codes/signals,

@@ -1,5 +1,51 @@
 # smonitor Developer Guide — Implementation Plan
 
+## Current work
+
+The internal `0.27.0` checkpoint and earlier plans below are historical.
+Track the current candidate in [MolI/smonitor#51](https://git.uibcdf.org/MolI/smonitor/issues/51).
+Use the [manual procedure](../devtools/README.md#manual-linux-validation-on-ixtlilton)
+to qualify the exact revision. Record partial checks separately.
+
+| Area | Implementation | Acceptance evidence |
+| --- | --- | --- |
+| Native diagnostics and configuration | `dd46d28` for MolI/smonitor#47–49 | Disabled capture preserves native output. The documented handlers deliver to console and JSON. Selecting a profile activates the correct project block. |
+| Routed identity | `6e9a778` for MolI/smonitor#50 | The JSON stream, buffer and report group a transformed event with the equivalent direct event. |
+| Operation receipts | `dc266fc` for MolI/smonitor#46 | Interleaved calls keep their own receipts and handler changes preserve observation. Track [consumer checks](https://git.uibcdf.org/MolI/MolSysSuite/issues/159) independently. |
+| Report cost | `284ee10` | Reproduce the [report measurement](#report-measurement) and check ranking ties, bounded recent lists and bundle consistency. |
+| Sentinel | [Session audit](#molsysmt-session-audit) | Record the exact software revisions, output agreement and evidence gaps. A second maintainer must record an independent replay before closing the adoption check. |
+
+### Report measurement
+
+Run `PYTHONPATH="$PWD" python -B benchmarks/report_cost.py` against each
+revision in a fresh interpreter. For the base revision, use the same script
+by absolute path and point `PYTHONPATH` at that checkout. The script times
+only report creation and measures peak traced Python allocation separately.
+The workload uses distinct, actionable errors.
+
+Two local Linux/Python 3.14.10 comparisons in alternating order gave the
+following ranges. These are observations from a shared host.
+
+| Events | Base `dd33233` CPU | `284ee10` CPU | Base peak bytes | New peak bytes |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 15.86–16.10 µs | 14.85–15.45 µs | 3,376 | 3,704 |
+| 50 | 218.80–222.25 µs | 185.48–188.19 µs | 12,512 | 13,288 |
+| 3,000 | 12.98–13.64 ms | 9.06–9.17 ms | 1,002,008 | 598,352 |
+
+Small reports allocate slightly more. At 3,000 events, bounded incident
+lists and ranking reduce the measured peak by about 40%. The retained
+frequency maps still grow with the number of distinct keys.
+
+### Independent Sentinel replay
+
+Use the session command below in a fresh directory. Record the SMonitor and
+MolSysMT commits, interpreter, trajectory identity, command and exit status.
+Open the resulting history and check that all scientific hashes agree, the
+controlled cutoff incident is identifiable, and the capped batch reports
+insufficient evidence. Record any ambiguous action or missing prerequisite
+in [#51](https://git.uibcdf.org/MolI/smonitor/issues/51). Keep raw scientific
+data and rich bundles local.
+
 ## 0.27.0 implementation plan
 
 Keep Sentinel useful during longer development sessions in MolSysSuite.
@@ -388,9 +434,9 @@ The separate `molsys-ai-agent` package still owns production adoption.
 
 ## Next development steps
 
-The [2026-11-28 development checkpoint](README.md#development-checkpoint-2026-11-28)
-records the integrated runtime changes and the current validation boundary.
-The versioned milestones below retain their historical dates.
+The following notes record the delivery history that followed the
+[2026-11-28 checkpoint](README.md#development-checkpoint-2026-11-28).
+See [current work](#current-work) for open checks.
 
 Project B's [first local HTML report](../docs/content/user/bundles-and-export.md#offline-html-reports)
 is implemented. It shows retained and exported counts separately, groups coded
@@ -486,6 +532,12 @@ Complete validation and release qualification use the exact candidate once
 an Ixtlilton turn is available. The workflow-policy upgrade has its own
 tracking issue. [MolI #69](https://git.uibcdf.org/MolI/MolI/issues/69) ·
 [SMonitor #1](https://git.uibcdf.org/MolI/smonitor/issues/1)
+
+## Historical roadmap through 0.11
+
+The phases and dated checklists below record the original plans. Local
+Sentinel reports and history have since shipped on the development branch.
+Use [current work](#current-work) for decisions on the next candidate.
 
 ## Phase 0 — Scaffold
 - Create package layout: `core/`, `emitters/`, `handlers/`, `config/`.
@@ -621,7 +673,7 @@ Pending hardening before 1.0:
 - Export to JSON/CSV.
 Status: **Done**
 
-## Future: Telemetry & Sentinel (Post‑0.10)
+## Historical telemetry and Sentinel proposal after 0.10
 - Phase A: Local export bundles (privacy‑first). **Done**
 - Phase B: Opt‑in telemetry client with rate limits.
 - Phase C: Sentinel server + public dashboard.
@@ -637,7 +689,7 @@ Status: **Done**
    contract needs in both directions.
 4. Add a short operational runbook in docs for weekly maintenance loops. **Done**
 
-## 1.0.0 Operational Checklist
+## Historical 0.11 checklist for 1.0.0
 
 1. Stabilization window
 - Duration: 2-4 weeks on top of `0.11.x`.

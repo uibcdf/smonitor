@@ -4,7 +4,7 @@
 Each emitted event is a dictionary with the following keys:
 
 - `timestamp`: ISO 8601 string.
-- `level`: one of `DEBUG`, `INFO`, `WARNING`, `ERROR`.
+- `level`: one of `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`.
 - `source`: library/module (e.g., `molsysmt.select`).
 - `message`: human-readable message.
 - `context`: breadcrumb stack and metadata.
@@ -54,12 +54,21 @@ Example frame:
 Handlers receive the full event dict and must:
 - be side-effect safe
 - avoid raising exceptions (errors should be swallowed or logged)
-- support a minimal `handle(event)` interface
-Handlers may also honor the active `profile` to format messages differently.
+- accept `handle(event, *, profile="user")` or an equivalent signature.
+
+Handler lists contain instances. A route's `send_to` list matches handler
+names or class names.
 
 ## Severity Routing
-- The manager filters by `level` before dispatching.
-- Handlers can implement additional filtering.
+Thresholds, coalescing, duplicate grouping and session severity counters
+use the incoming event. Policy filters run before route transformations.
+A route changing identity fields updates the fingerprint and human summary
+of the delivered event. Explicitly dropped fields stay absent in the buffer.
+
+[Operation receipts](../docs/content/user/library-integrators/scoped-capture.md#observe-one-operation)
+see admitted catalog diagnostics before delivery callbacks. A policy filter
+can suppress delivery while the report buffer and pytest bridge still see
+the event. Handlers may apply further presentation rules.
 
 ## Backward Compatibility
 - If context data is not available, `context` may be `None`.

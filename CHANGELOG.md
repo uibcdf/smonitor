@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Associate a bounded list of selected catalog diagnostics with one operation
+  using `smonitor.observe_diagnostics`. Snapshots expose interruptions and
+  overflow, and remain readable after exceptions or handler changes.
+
 - Opt in to one-time presentation for a routed warning code and manager in the
   user console with the catalog's `user_console_once` field. Original events
   remain available to structured diagnostics.
@@ -48,6 +52,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Aggregate report incidents in a single pass over retained events. Keep the
+  ten most recent matches per list and select the top five keys without
+  sorting each full frequency table.
+
 - Reduce the overhead of synchronous `@signal` calls when profiling, slow-call
   detection, and argument summaries are off and no custom extras are needed.
   Nested calls still record counts and diagnostic context.
@@ -59,6 +67,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   first operation that needs them.
 
 ### Fixed
+
+- Preserve Python logging and warnings when monitoring is disabled. Respect
+  independent warning capture settings and leave application-owned hooks intact.
+- Reject handler names in instance lists during strict configuration. Ignore
+  malformed file lists in permissive mode and reject invalid runtime handlers
+  before changing an existing configuration.
+- Apply the project block selected by a runtime profile and honor a standalone
+  `PROFILE` declaration. Explicit level overrides still take precedence.
+- Keep fingerprints and human summaries consistent with transformed fields in
+  handlers, reports and bundles.
 
 - Export diagnostic values such as Pint quantities as text when they have no
   native JSON representation. Apply the same fallback to the bundle summary

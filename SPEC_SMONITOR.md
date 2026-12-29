@@ -1,45 +1,65 @@
-# SPEC_SMONITOR.md — Centralized Diagnostic & Telemetry System
+# SMonitor product specification
 
-**Version:** 0.11 (Draft, includes merged historical v0.1 snapshot)  
-**Status:** PRE-1.0 STABILIZATION  
-**Author:** UIBCDF Development Team  
-**Project Name:** `smonitor`
+## Development scope
 
-## 1. Motivation & Vision
+SMonitor provides catalog diagnostics, scoped capture, profiling and local
+evidence for scientific Python. Applications own their output and verbosity.
+Providers register stable codes and signals. The runtime requires only the
+Python standard library. Optional renderers and integrations stay optional.
 
-Currently, the UIBCDF ecosystem (MolSysMT, TopoMT, ArgDigest, DepDigest, PyUnitWizard) operates as a collection of independent modules. While each handles its own logging, warnings, and errors, the resulting output is often fragmented, redundant, or lacks global context.
+The [public release](https://github.com/uibcdf/smonitor/releases/tag/0.23.0)
+and the internal `0.27.0` checkpoint have different capabilities. Use the
+[changelog](CHANGELOG.md) for unreleased changes and the
+[implementation plan](devguide/implementation_plan.md) for pending validation.
 
-**smonitor** is designed to be the **Central Nervous System** of the suite. Its mission is to capture, coordinate, and present all internal events (logs, warnings, exceptions, and telemetry) in a unified, traceable, and user-friendly manner.
+| Current capability | Contract and limits |
+| --- | --- |
+| Diagnostic delivery | [Configuration](docs/content/user/configuration.md) selects the audience and level. Native hooks follow capture settings. [Routing](docs/content/user/library-integrators/handlers-and-routing.md) selects existing handlers by name. |
+| Operation evidence | [Scoped capture](docs/content/user/library-integrators/scoped-capture.md) limits collection at the source. The opt-in observer retains selected catalog metadata after policy and records interruptions or overflow. |
+| Reports and support | The [event model](devguide/event_model.md) separates incoming severity counts from retained, routed incidents. Review rich bundles before sharing. Prefer approved identity fields when the consumer needs only a comparison. |
+| Sentinel | [Saved-run reports and history](docs/content/user/bundles-and-export.md) support local comparisons, guidance, atomic checkpoints and profiling policies. Incomplete evidence is a separate outcome. A hosted public dashboard and automatic remote triage remain proposals. |
 
-### Core Goals:
-1.  **Orchestration**: Provide a single point of configuration for the diagnostic behavior of all sibling libraries.
-2.  **Traceability**: Maintain a "call-chain" context (e.g., knowing that an error in `PyUnitWizard` originated from an `@arg_digest` call inside `msm.convert`).
-3.  **Aesthetics & Clarity**: Leverage modern terminal formatting (like `rich`) to produce beautiful, readable, and informative reports.
-4.  **Symmetry**: Follow the design patterns established by `arg_digest` and `dep_digest` for developer familiarity.
+The [API review](devguide/api.md) and [release criteria](devguide/README.md#operational-stabilization-plan-toward-100)
+govern stabilization. The versioned drafts below preserve earlier design
+decisions. Their proposed schemas, integrations and release gates apply to
+the milestones that named them.
 
----
+## 1. Goals
+
+A single scientific call can pass through multiple libraries. For example,
+a distance conversion in MolSysMT may involve ArgDigest and PyUnitWizard.
+SMonitor lets the application select a consistent audience across that call,
+trace a diagnostic to the operation that triggered it and compare the
+failure with a corrected attempt. The scientific result and the original
+exception remain under the caller's control.
 
 ## 2. Architecture
 
-The library is structured into four main layers:
+The runtime separates capture, dispatch, delivery and reporting.
 
 ```
 smonitor/
   core/
-    manager.py      # The global engine (Singleton dispatcher)
+    manager.py      # Global dispatcher and bounded state
+    capture.py      # Task-local collection permissions
+    observation.py  # Operation-scoped catalog receipts
+    reporting.py    # Event and timing summaries
     decorator.py    # The @signal decorator logic
     context.py      # Call-stack and execution metadata (The Breadcrumbs)
   emitters/
-    log.py          # Integration with Python's standard logging
-    warn.py         # Interceptor for warnings.warn()
-    error.py        # Exception enhancement and coordination logic
+    logging.py      # Integration with Python's standard logging
+    warnings.py     # Interceptor for warnings.warn()
+    exceptions.py   # Exception enhancement and coordination logic
   handlers/
     console.py      # Rich terminal output (colors, tables, source code)
     file.py         # Standard logging output to disk
     json.py         # Structured data for automated audits and telemetry
   config/
     discovery.py    # Auto-resolves _smonitor.py in project roots
-    validation.py   # Validate _smonitor.py schema (keys, types)
+    __init__.py     # Project validation and profile selection
+  policy/
+    engine.py       # Filtering, transformations and routing
+  bundle.py         # Support exports and comparisons
   cli.py           # CLI for config validation and reports
   validation.py     # Event schema validation (dev/qa)
   docs_utils.py     # Utilities to render CODES/SIGNALS tables
@@ -63,7 +83,7 @@ def my_function(item, selection='all'):
 ```
 
 ### 3.2 Global Configuration
-A single call to rule them all.
+Applications set the process defaults through `configure`.
 
 ```python
 import smonitor
@@ -71,7 +91,7 @@ import smonitor
 smonitor.configure(
     level='INFO',          # Global verbosity
     theme='rich',          # Use colors, tables, and enhanced formatting
-    capture_warnings=True, # Intercept all warnings.warn()
+    capture_warnings=True, # Respect Python warning filters
     trace_depth=3,         # How many levels of parent-calls to show
     show_traceback=True,   # Enhanced error context
     profile='user',        # Output profile: user/dev/qa/agent/debug
@@ -89,23 +109,19 @@ When an event occurs, `smonitor` reports the path of execution:
 `[molsysmt.convert] -> [arg_digest] -> [pyunitwizard] | ERROR: Invalid Unit`
 
 ### 4.2 Standardized Warning Redirection
-Instead of messy Python warnings, `smonitor` intercepts them and presents them as organized, high-value entries:
-`MOLSYSMT | WARNING (selection.py:42): Selection string is ambiguous. Hint: Use 'atom_name:...'`
+Python warning filters and application logging handlers remain in control.
+When both warning and logging capture are enabled, the bridge uses
+`py.warnings`. With only warning capture enabled, SMonitor installs its
+own warning hook. Disabling monitoring releases the bridges it owns.
 
-**Logging capture policy**: smonitor avoids installing a logging handler if the
-root logger already has handlers, to reduce interference with user-configured
-logging. Warnings are captured via `logging.captureWarnings(True)` without
-modifying user warning filters.
+### 4.3 Telemetry and health reports
 
-### 4.3 Telemetry & Health Reports
-The system can produce a summary of the session or health statistics on demand:
+`smonitor.report()` returns a dictionary. The report counts retained events
+by code, source and fingerprint and includes timing series when available.
+
 ```python
-smonitor.report()
-# Output:
-# Functions called: 124
-# Warnings issued: 2 (1 in molsysmt, 1 in argdigest)
-# Errors encountered: 0
-# Peak memory: 450MB
+report = smonitor.report()
+print(report["warnings_total"], report["events_buffered"])
 ```
 
 ### 4.5 Optional Profiling
@@ -146,18 +162,13 @@ Smonitor can export local bundles for reproducible diagnosis:
 
 ---
 
-## 5. Integration Status
+## 5. Integration evidence
 
-To implement `smonitor` across the UIBCDF suite:
+The [collective evidence pack](devguide/collective_evidence_pack.md) records
+the tested providers, commits and workload. Each application owns acceptance
+of newer provider versions.
 
-Integration is complete across the current ecosystem:
-- MolSysMT
-- MolSysViewer
-- ArgDigest
-- DepDigest
-- PyUnitWizard
-
-All use `_smonitor.py` at package root, catalogs in `mylib/_private/smonitor/catalog.py`, and metadata in `mylib/_private/smonitor/meta.py`.
+## Design history
 
 ## 5.1 0.11 Release Gates (Pre-1.0)
 
@@ -180,7 +191,7 @@ Before `1.0.0`, `0.11.x` focuses on stabilization with explicit gates:
 - **Telemetry & Sentinel (Opt‑in)**: A privacy‑first telemetry client (opt‑in) that can export local bundles and optionally send anonymized reports to a central “Sentinel” dashboard. Includes safe schemas, rate limiting, and LLM triage on aggregated data.
 - **AI Support & Repair (Opt‑in)**: Agent/LLM workflows consume structured smonitor outputs (CODES/SIGNALS, bundles) to triage issues, suggest fixes, and open PRs with guardrails and human review.
 
-### Sentinel Integration (Future)
+### Historical proposal for a hosted Sentinel service
 
 **Goal:** allow users and developers to opt‑in to anonymous diagnostics and a public status dashboard.
 
@@ -222,7 +233,7 @@ Configuration can be provided by multiple sources. Higher priority overrides low
 1. **Runtime call**: `smonitor.configure(...)`
    - Optional `config_path` allows loading a package-level `_smonitor.py`.
    - `smonitor.integrations.ensure_configured(package_root)` supports auto-config for libraries.
-2. **CLI arguments** (if a CLI exists): `--profile dev`, `--level INFO`, etc.
+2. **CLI arguments**: `--profile dev`, `--level INFO`, etc.
 3. **Environment variables**: e.g., `SMONITOR_PROFILE=dev`
 4. **Project file**: `_smonitor.py` at project root
 5. **Internal defaults**
@@ -245,7 +256,6 @@ SMONITOR = {
     "show_traceback": False,
     "capture_warnings": True,
     "capture_logging": True,
-    "handlers": ["console"],
     "strict_config": False,
 }
 

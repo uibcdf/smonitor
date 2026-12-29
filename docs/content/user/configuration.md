@@ -4,18 +4,25 @@ This page explains how SMonitor decides effective behavior in your library.
 
 ## The model
 
-Configuration can come from three places:
-1. runtime calls (`smonitor.configure(...)`),
-2. environment variables,
-3. `_smonitor.py` in package root.
+SMonitor selects one profile before applying its settings. An explicit
+`configure(profile=...)` or CLI `--profile` wins over `SMONITOR_PROFILE`,
+then the project file's `PROFILE` or `SMONITOR["profile"]`. A standalone
+`PROFILE` selects the audience even without a matching `PROFILES` block.
 
-Priority is strict:
+The selected block overrides `SMONITOR` defaults. Environment settings then
+override individual fields, followed by explicit arguments. With the example
+below, `configure(profile="dev")` admits INFO. Setting `SMONITOR_LEVEL=ERROR`
+raises that threshold until a call explicitly supplies another level.
 
-1. Runtime `configure()`
-2. Environment variables
-3. `_smonitor.py`
+## Python diagnostics
 
-This lets your library provide safe defaults while still allowing developers and QA to override behavior explicitly.
+`enabled=False` and `manager.enabled = False` release SMonitor's Python
+warning, logging and exception hooks. Re-enabling the manager applies the
+configured capture flags. With `capture_warnings=False`, Python or the host
+application handles warnings even when logging capture is enabled. If both
+captures are enabled, warnings travel through `py.warnings`. Existing root
+handlers retain control of logging output. With only warning capture enabled,
+SMonitor uses its own warning hook. Python warning filters remain in effect.
 
 ## Recommended `_smonitor.py`
 
@@ -52,6 +59,13 @@ FILTERS = [
     {"when": {"code": "MYLIB-W001"}, "rate_limit": "1/100@60"},
 ]
 ```
+
+The route selects existing destinations by name. To send errors to a file,
+install a JSON handler with an explicit path as shown in
+[Handlers and routing](library-integrators/handlers-and-routing.md).
+Strict validation identifies malformed handler entries by position.
+Permissive file loading ignores an invalid handler list as a unit. Passing
+an invalid handler directly to `configure` or `add_handler` raises `TypeError`.
 
 ## Rate limits
 

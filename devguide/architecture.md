@@ -18,6 +18,10 @@
 smonitor/
   core/
     manager.py      # Global engine (singleton dispatcher)
+    capture.py      # Permissions and approved metadata per context
+    observation.py  # Selected catalog receipts per operation
+    reporting.py    # Event and timing summaries
+    levels.py       # Shared severity ordering
     decorator.py    # @signal decorator
     context.py      # Context stack + breadcrumb metadata
   emitters/
@@ -36,7 +40,7 @@ smonitor/
 
 ## Event Model
 All events emitted by smonitor should normalize to a single payload shape:
-- `level`: INFO, WARNING, ERROR, DEBUG
+- `level` can be DEBUG, INFO, WARNING, ERROR or CRITICAL.
 - `source`: library or module name
 - `message`: human-readable text
 - `context`: call-chain and metadata from `context.py`
@@ -51,7 +55,7 @@ Singleton responsible for:
 - runtime configuration state
 - registering handlers
 - routing events to handlers
-- holding the active context stack
+- reading the active context stack
 - evaluating policy rules and profiles
 
 ### 2) core.context
@@ -64,17 +68,27 @@ Singleton responsible for:
 - Captures exceptions and emits error signals before re-raising
 - Provides minimal overhead when smonitor is disabled
 
+### 4) Operation receipts and reports
+
+Observation uses the active task context. The manager offers a selected
+catalog event after filters and routing, before dispatch. A handler can
+emit another event without feeding it back into itself. Reports aggregate
+a snapshot of retained events, including events that a filter kept out of
+dispatch. [Event model](event_model.md)
+
 ## Emitters
 
-### warnings bridge (emitters.warn)
-- Override `warnings.showwarning` when enabled
-- Convert warnings into smonitor events
+### Warning bridge (emitters.warnings)
+Capture warnings directly when only warning capture is selected. With both
+bridges selected, Python sends them through `py.warnings`. A catalog replay
+preserves Python warning behavior without duplicating the structured event.
 
-### logging bridge (emitters.log)
-- Provide a `logging.Handler` or `LoggerAdapter`
-- Ensure standard logging funnels into smonitor events
+### Logging bridge (emitters.logging)
+Install a handler only on a root logger without existing handlers. Disabling
+the manager releases owned hooks. Reconfiguration preserves hooks replaced
+by the application.
 
-### exception bridge (emitters.error)
+### Exception bridge (emitters.exceptions)
 - Optional `sys.excepthook` integration for unhandled exceptions
 - Attach call-chain context for top-level crashes
  
@@ -89,10 +103,10 @@ Singleton responsible for:
 ## Handlers
 
 ### Handler Priority
-The core visual experience is now anchored by an exceptional `RichConsoleHandler`. The manager is capable of automatic handler selection based on environment and requested theme.
+Applications can supply handler instances explicitly. Otherwise the console theme selects the default handler.
 
 ### console handler
-- **Exceptional Rich Handler**: Uses `rich` for elegant panels (user profile) and structured audit reports (dev/qa/debug profiles). Includes icon-driven gravity indicators and call-chain breadcrumbs.
+- **RichConsoleHandler**: Uses `rich` for elegant panels (user profile) and structured audit reports (dev/qa/debug profiles). Includes icon-driven gravity indicators and call-chain breadcrumbs.
 - Fallback plain formatting when `rich` is unavailable.
 
 ### file handler

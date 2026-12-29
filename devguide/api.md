@@ -1,4 +1,4 @@
-# smonitor Developer Guide — API Sketch
+# SMonitor public API and stabilization scope
 
 This document defines the public API contract for `smonitor` and the expected behavior of each entrypoint.
 
@@ -15,11 +15,18 @@ Symbols considered public for `1.0.0` stabilization:
 - `smonitor.collect_bundle`
 - `smonitor.integrations`
 
-Anything outside this list is internal and may change without compatibility guarantees.
+The original freeze target above is a subset of the current public exports.
+The review for 1.0 must also cover the following groups in `smonitor.__all__`.
 
-Current status:
-- API contract tests exist for top-level exports.
-- API contract tests exist for `smonitor.integrations` exports.
+- Capture permissions and operation receipts use `CapturePolicy`,
+  `CapturePolicyError`, `METADATA_ONLY`, `diagnostic_scope`, `get_capture_policy`
+  and `observe_diagnostics`.
+- Bounded support evidence uses `collect_identity_bundle` and `export_identity_bundle`.
+- Saved-run comparisons use `compare_bundles` and `format_bundle_comparison_markdown`.
+
+Review exports alongside the [public contracts](../tests/test_api_contract.py)
+and [integration contracts](../tests/test_integrations_api_contract.py).
+The development branch can contain additions awaiting their first release.
 
 ## 1) Public Functions
 
@@ -50,13 +57,16 @@ Parameters
 - `show_traceback`: include enhanced traceback when errors occur.
 - `profile`: output/profile style (`'user'`, `'dev'`, `'qa'`, `'agent'`, `'debug'`).
 - `handlers`: optional list of handler instances to override defaults.
-- `config_path`: optional path to a directory or file to load `_smonitor.py` manually.
+- `config_path` selects the starting directory for discovery. The manager also accepts a file.
 - `silence`: optional list of logger names (or prefixes) to ignore completely.
 
 Behavior
 - Idempotent: calling `configure` multiple times updates the global state.
 - If no handlers are provided, a default console handler is created.
-- `configure(profile=...)` must override any `_smonitor.py` defaults.
+- Select the runtime profile before applying its project block. The environment
+  and explicit arguments can still override individual fields.
+- Disabling releases SMonitor-owned Python bridges. Re-enabling honors the
+  saved flags. [Configuration precedence and capture](../docs/content/user/configuration.md)
 
 Runtime configuration is mutated only through `smonitor.configure(...)` or the
 active manager's `enabled` property. `get_manager().config` is a frozen
@@ -82,6 +92,15 @@ Resolve a message and hint from a code or template without emitting an event.
 ```python
 msg, hint = smonitor.resolve(code='MSM-ERR-001', extra={'arg': 'x'})
 ```
+
+### observe_diagnostics(...)
+
+Enter the scope with an opaque `operation_id` and approved `providers`.
+The yielded object's `snapshot()` returns a detached receipt with bounded
+catalog fields, overflow and coverage. Observation follows aggregation,
+filters and routing and precedes handler callbacks. Caller-approved source
+labels can include an exception's emission-only source.
+[Scope, coverage and cleanup](../docs/content/user/library-integrators/scoped-capture.md#observe-one-operation)
 
 ### report()
 Return a session report.
@@ -162,15 +181,10 @@ so a template may interpolate its own placeholders. Explicit `extra=` passed to
 
 `_smonitor.py` files can be placed at a project root and auto-loaded by `smonitor.config.discovery`.
 
-Suggested contents:
-```python
-RULES = {
-    'molsysmt.select': {
-        'warning_hint': 'Use explicit element selection when possible.'
-    }
-}
-```
-Additionally, `_smonitor.py` can define `PROFILE`, `PROFILES`, `ROUTES`, `FILTERS`, `CODES`, and `SIGNALS`.
+Start with the [packaged template](../smonitor/templates/_smonitor.py).
+The accepted top-level declarations are `SMONITOR`, `PROFILE`, `PROFILES`,
+`ROUTES`, `FILTERS`, `CODES` and `SIGNALS`. Use `smonitor --validate-config`
+to check the selected project.
 
 ## 4) Minimal Console Output
 
