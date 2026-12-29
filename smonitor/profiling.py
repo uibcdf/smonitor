@@ -17,6 +17,7 @@ __all__ = [
     "span",
     "export_timeline",
     "observe_calls",
+    "analyze_bottlenecks",
     "CallObservation",
     "NativeCallTarget",
     "ObservationError",
@@ -24,6 +25,17 @@ __all__ = [
     "ProcessFamilyObservation",
     "linux_resource_snapshot",
 ]
+
+
+def analyze_bottlenecks(observation, *, previous=None, metric=None, limit=10):
+    """Rank selected functions and dependencies from report dictionaries or JSON paths.
+
+    The metric defaults to wall time for timed scopes and calls for count-only
+    scopes. A comparison requires the same workload ID and target selection.
+    """
+    from ._bottlenecks import _analyze
+
+    return _analyze(observation, previous=previous, metric=metric, limit=limit)
 
 
 @contextmanager

@@ -50,6 +50,14 @@ def _parse_args() -> argparse.Namespace:
     comparison_output.add_argument(
         "--profiling-policy", help="Evaluate saved P95 timings against a JSON policy"
     )
+    bottlenecks = subparsers.add_parser(
+        "bottlenecks", help="Rank costs from selected-call observations as JSON"
+    )
+    bottlenecks.add_argument("observation", help="Local JSON report from observe_calls")
+    bottlenecks.add_argument("--previous", help="Earlier observation of the same workload")
+    bottlenecks.add_argument("--metric", help="Rank by wall, cpu or calls")
+    bottlenecks.add_argument("--limit", type=int, default=10, help="Rows per ranking (1–64)")
+    bottlenecks.add_argument("--out", help="Also create a new offline HTML report")
     share_parser = subparsers.add_parser(
         "prepare-share", help="Prepare a limited local Sentinel snapshot"
     )
@@ -207,6 +215,24 @@ def _parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = _parse_args()
+    if args.command == "bottlenecks":
+        from smonitor._diagnostics import BundleRenderError, ObservationError
+        from smonitor.profiling import analyze_bottlenecks
+
+        try:
+            result = analyze_bottlenecks(
+                args.observation, previous=args.previous, metric=args.metric, limit=args.limit
+            )
+            if args.out is not None:
+                from smonitor._html_bottlenecks import render_bottlenecks
+
+                render_bottlenecks(result, args.out)
+        except (ObservationError, BundleRenderError) as error:
+            print(f"[{error.code}] {error}", file=sys.stderr)
+            return 2
+        print(json.dumps(result))
+        return 0
+
     if args.command == "send":
         from smonitor._diagnostics import BundleRenderError
         from smonitor._sentinel_send import send_snapshot

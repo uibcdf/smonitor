@@ -24,6 +24,14 @@ CODES = {
         "message": "Observation could not start or finish its bounded resource operation.",
         "user_hint": "Inspect the retained operation and coverage status before retrying.",
     },
+    "SMONITOR-BOTTLENECK-INPUT": {
+        "message": "The selected-call observation is unavailable or inconsistent.",
+        "user_hint": "Supply an intact local smonitor.call-observation@1 report saved after the scope closed.",
+    },
+    "SMONITOR-BOTTLENECK-OPTIONS": {
+        "message": "The bottleneck ranking options are invalid.",
+        "user_hint": "Choose wall, cpu or calls and a row limit from 1 to 64.",
+    },
     "SMONITOR-CAPTURE-INVALID": {
         "message": "Diagnostic capture policy or safe metadata is invalid.",
         "user_hint": "Use boolean policy fields and at most 32 bounded primitive metadata fields.",
