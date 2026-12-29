@@ -106,6 +106,9 @@ def safe_metadata_template(template) -> bool:
 
 
 def capture_facts(extra=None) -> dict:
+    if extra is None:
+        # The immutable scope already validated these flat primitives.
+        return dict(_capture.get().facts)
     return safe_metadata({**dict(_capture.get().facts), **safe_metadata(extra)})
 
 

@@ -268,6 +268,7 @@ def signal(
                             code="SMONITOR-SIGNAL-SLOW",
                             tags=tags,
                             extra=extra,
+                            preview_filtered=False,
                             safe_extra=derived_metadata(extra) if not policy.extra else None,
                         )
                 except Exception as exc:

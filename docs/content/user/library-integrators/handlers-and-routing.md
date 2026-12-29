@@ -13,6 +13,27 @@ a host library.
 The manager maintains a separate buffer for reports and support bundles.
 Set `event_buffer_size` to bound it even when no memory handler is installed.
 
+## Skip previews for frequent probes
+
+By default `emit()` returns a preview even for a diagnostic below the
+configured level. If a probe discards that return value, it can skip
+building the preview.
+
+```python
+import smonitor
+
+smonitor.emit(
+    "DEBUG", "", code="MYLIB-DBG-LOOKUP", source="mylib.lookup",
+    preview_filtered=False, bootstrap_policy=False,
+)
+```
+
+With `preview_filtered=False`, disabled or below-threshold calls return
+`{}` before rendering the catalog message, walking frames or building a
+fingerprint. Capture restrictions and validation of approved facts still
+apply. Admitted events retain their ordinary routing and aggregation.
+The returned dictionary alone cannot confirm handler delivery.
+
 ## Minimal production baseline
 
 For most libraries:

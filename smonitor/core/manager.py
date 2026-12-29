@@ -782,6 +782,7 @@ class Manager:
                 code=code,
                 extra=summary,
                 safe_extra=approved,
+                preview_filtered=False,
             )
 
     def _build_duplicate_summary(self, state: Dict[str, Any]) -> Dict[str, Any]:
@@ -989,7 +990,9 @@ class Manager:
         correlation_id: Optional[str] = None,
         metadata_only: bool = False,
         safe_extra: Optional[Dict[str, Any]] = None,
+        preview_filtered: bool = True,
     ) -> Dict[str, Any]:
+        """Emit an event. Skip disabled or below-threshold previews on explicit opt-out."""
         if metadata_only or safe_extra is not None:
             from .capture import METADATA_ONLY
 
@@ -1006,6 +1009,7 @@ class Manager:
                     tags=tags,
                     exception_type=exception_type,
                     correlation_id=correlation_id,
+                    preview_filtered=preview_filtered,
                 )
         # A callback may emit another diagnostic while this event is being
         # constructed. Only the tracked manager call may acknowledge receipt.
@@ -1016,12 +1020,6 @@ class Manager:
             else:
                 receipt.claimed = True
         policy = get_capture_policy()
-        facts = capture_facts(safe_extra)
-        # Copied, never aliased: the event's `extra` is enriched below with
-        # `smonitor`, `title` and the resolved `hint`. Writing those into the
-        # caller's own dict would leak one event's hint onto the next event
-        # emitted with the same dict — including events with no code at all.
-        extra_data = {**(dict(extra) if extra else {}), **facts} if policy.extra else facts
         if not policy.extra:
             # Drop unapproved metadata before fingerprinting/routing/observers.
             source = source[:256] if type(source) is str else None
@@ -1034,6 +1032,18 @@ class Manager:
                 from .._diagnostics import CapturePolicyError
 
                 raise CapturePolicyError()
+        if not preview_filtered and (
+            not self.enabled or _level_value(level) < _level_value(self._config.level)
+        ):
+            return {}
+        # Own the top-level mapping before enriching it. Approved facts win.
+        facts = capture_facts()
+        if policy.extra and extra:
+            extra_data = dict(extra)
+            if facts:
+                extra_data.update(facts)
+        else:
+            extra_data = facts
         if not policy.exception_text:
             message = ""
         resolved_correlation_id = (
@@ -1079,6 +1089,11 @@ class Manager:
 
         message, hint, code_meta = self._resolve_message_and_hint(message, code, extra_data)
 
+        # Exception signals consume an admission receipt, never the preview.
+        # Resolution callbacks can reconfigure the level or emit another event.
+        if receipt is not None and _level_value(level) < _level_value(self._config.level):
+            return {}
+
         event = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "level": str(level).upper(),
@@ -1121,7 +1136,7 @@ class Manager:
 
         # Honor configured threshold before routing/printing.
         if _level_value(event["level"]) < _level_value(self._config.level):
-            return event
+            return event if preview_filtered else {}
 
         if receipt is not None:
             receipt.accepted = True

@@ -4,6 +4,7 @@ import json
 from typing import Any, Dict
 
 _sha256 = None
+_ENCODER = json.JSONEncoder(sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str)
 
 _FINGERPRINT_EXTRA_KEYS = [
     "caller",
@@ -50,5 +51,5 @@ def build_event_fingerprint(
         "exception_type": exception_type or "",
         "extra": fingerprint_extra_subset(extra),
     }
-    raw = json.dumps(base, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str)
+    raw = _ENCODER.encode(base)
     return sha256(raw.encode("utf-8")).hexdigest()[:16]

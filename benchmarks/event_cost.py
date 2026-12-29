@@ -4,6 +4,7 @@ Use PYTHONPATH to point the same script at each checkout. No handlers, I/O or
 profiling hooks run during emission. Each buffered case fills its window first.
 """
 
+import inspect
 import json
 from statistics import median
 from time import process_time_ns
@@ -35,6 +36,16 @@ def measure():
     def below_threshold():
         emit("DEBUG", "demo", code="DEMO", source="app.run", extra=extra)
 
+    @smonitor.signal(exception_level="DEBUG")
+    def probe():
+        raise LookupError("demo")
+
+    def filtered_exception():
+        try:
+            probe()
+        except LookupError:
+            pass
+
     nested = warn
     for _ in range(3):
         nested = smonitor.signal(nested)
@@ -42,9 +53,19 @@ def measure():
     warn()
     results = {
         "below_threshold": median_us(below_threshold, 2_000),
+        "filtered_exception": median_us(filtered_exception, 1_000),
         "unbuffered": median_us(warn, 2_000),
         "nested_unbuffered": median_us(nested, 1_000),
     }
+    if "preview_filtered" in inspect.signature(emit).parameters:
+
+        def no_preview():
+            return emit(
+                "DEBUG", "demo", code="DEMO", source="app.run", extra=extra, preview_filtered=False
+            )
+
+        assert no_preview() == {}
+        results["below_threshold_no_preview"] = median_us(no_preview, 2_000)
     manager.configure(handlers=[], silence=["app"])
     results["silenced"] = median_us(warn, 4_000)
     capacity = 3_000
