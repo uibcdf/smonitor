@@ -106,6 +106,32 @@ def test_callable_alias_exclusion_keeps_recursive_stack_balanced():
 
 
 @supported
+def test_callable_selection_never_probes_unrelated_class_properties():
+    accesses = []
+
+    class Other:
+        @property
+        def __class__(self):
+            accesses.append("unexpected")
+            raise RuntimeError("application property")
+
+        def __call__(self):
+            return 3
+
+    def selected():
+        return 5
+
+    other = Other()
+    with observe_calls({"work": selected}, identity="callable") as scope:
+        assert other() == 3
+        assert selected() == 5
+    assert not accesses
+    report = scope.report()
+    assert report["status"] == "observed" and report["callback_errors"] == 0
+    assert rows(report, "work")[0]["calls"] == 1
+
+
+@supported
 def test_bound_method_identity_selects_the_receiver():
     class Worker:
         def run(self):

@@ -287,9 +287,14 @@ class _CallMonitor:
                 native = self._native.get(id(code)) if self._native else None
                 fn_code = None
                 if outcome is None and self._callables:
-                    fn = function.__func__ if isinstance(function, MethodType) else function
-                    if isinstance(fn, FunctionType) and id(fn.__code__) in self._codes:
-                        fn_code = fn.__code__
+                    # isinstance can invoke __class__ on unrelated application
+                    # objects. Only genuine Python methods and functions match.
+                    bound = type(function) is MethodType
+                    fn = function.__func__ if bound else function
+                    if type(fn) is FunctionType:
+                        body = fn.__code__
+                        if id(body) in self._codes:
+                            fn_code = body
                 if native is None and fn_code is None:
                     return
                 index = self._match(native, function, arg0) if native else None
@@ -299,7 +304,7 @@ class _CallMonitor:
                 if state is None:
                     return
                 if fn_code is not None:
-                    receiver = function.__self__ if isinstance(function, MethodType) else arg0
+                    receiver = function.__self__ if bound else arg0
                     state.pending = (fn_code, self._match(self._callables, fn, receiver))
                 if index is not None:
                     key = (id(code), offset)
