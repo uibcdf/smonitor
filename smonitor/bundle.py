@@ -15,7 +15,7 @@ import smonitor
 from smonitor._diagnostics import CODES as INTERNAL_CODES
 from smonitor._diagnostics import AtomicBundleError, BundleComparisonError
 from smonitor.config import load_project_config
-from smonitor.core.manager import get_manager
+from smonitor.core.manager import _DEFERRED_SUMMARY_CODES, get_manager
 
 _IDENTITY_BUNDLE_SCHEMA_PREFIX = "smonitor.identity-bundle"
 _IDENTITY_BUNDLE_SCHEMA = f"{_IDENTITY_BUNDLE_SCHEMA_PREFIX}@1"
@@ -37,6 +37,12 @@ _IDENTITY_CODE = re.compile(r"[A-Z][A-Z0-9-]{0,63}\Z")
 _IDENTITY_FINGERPRINT = re.compile(r"[0-9a-f]{16}\Z")
 _IDENTITY_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
 _HUMAN_SUMMARY_EXTRA_FIELDS = {"hint", "next_step", "recommended_action"}
+_EVENT_RANKINGS = {
+    "source": ("top_sources",),
+    "code": ("top_codes",),
+    "category": (),
+    "fingerprint": ("top_fingerprints", "recurrent_incidents"),
+}
 # These summaries also project some event fields outside the event's `extra`.
 _REPORT_SUMMARY_BASE_FIELDS = {
     "coalesced_warnings": {
@@ -113,8 +119,15 @@ def _sanitize_event(
     if drop_extra or "extra" in redact_fields:
         for field in _HUMAN_SUMMARY_EXTRA_FIELDS:
             _redact_path(sanitized, f"human_summary.{field}", replacement=None)
+    code = event.get("code")
+    deferred = isinstance(code, str) and code in _DEFERRED_SUMMARY_CODES
     for field in redact_fields:
         _redact_path(sanitized, field)
+        if deferred and field in {"level", "code", "message", "source", "fingerprint"}:
+            # Flushing an aggregate emits another event with the original fields in extra.
+            _redact_path(sanitized, f"extra.{field}")
+            if field == "message":
+                _redact_path(sanitized, "extra.last_message")
         if field in {"level", "code", "message", "source"}:
             _redact_path(sanitized, f"human_summary.{field}")
         elif field.startswith("extra."):
@@ -146,6 +159,18 @@ def _sanitize_report(
             for event in report[key]
         ]
 
+    # A masked key would merge distinct buckets. Omit just that breakdown.
+    for dimension, rankings in _EVENT_RANKINGS.items():
+        if dimension in redact_fields:
+            report[f"events_by_{dimension}"] = {}
+            for key in rankings:
+                report[key] = []
+    if "code" in redact_fields:
+        for key in _EVENT_RANKINGS["fingerprint"]:
+            for row in report[key]:
+                if row.get("code") is not None:
+                    row["code"] = "***"
+
     omit_extra = drop_extra or "extra" in redact_fields
     if omit_extra or any(
         field == "extra.resource" or field.startswith("extra.resource.") for field in redact_fields
@@ -165,6 +190,8 @@ def _sanitize_report(
                 _redact_path(row, projected_field)
                 if projected_field == "message":
                     _redact_path(row, "last_message")
+                elif projected_field == "tags" and key == "slow_signals_recent":
+                    _redact_path(row, "signal_tags")
             rows.append(row)
         report[key] = rows
 
@@ -281,16 +308,29 @@ def compare_bundles(current_path: str | Path, previous_path: str | Path) -> Dict
             **_identity_deltas(current_fp, previous_fp, current_codes, previous_codes),
         }
 
-    current_triage = current.get("triage", {}) or {}
+    from ._bundle_input import _Redactions
+
+    # Older writers can retain labels in counts. Honor the stricter input on
+    # both sides so withholding a dimension cannot look like a disappearance.
+    policy = _Redactions.from_bundle(current).combine(_Redactions.from_bundle(previous))
+    hidden = sorted({"code", "fingerprint"}.intersection(policy.fields))
     previous_triage = previous.get("triage", {}) or {}
+    current_triage = current.get("triage", {}) or {}
+
+    def counts(triage, field):
+        if field in hidden:
+            return {}
+        return triage.get(f"events_by_{field}") or {}
+
     return {
         "current_bundle": str(current_path),
         "previous_bundle": str(previous_path),
+        **({"redacted_fields": hidden} if hidden else {}),
         **_identity_deltas(
-            current_triage.get("events_by_fingerprint", {}) or {},
-            previous_triage.get("events_by_fingerprint", {}) or {},
-            current_triage.get("events_by_code", {}) or {},
-            previous_triage.get("events_by_code", {}) or {},
+            counts(current_triage, "fingerprint"),
+            counts(previous_triage, "fingerprint"),
+            counts(current_triage, "code"),
+            counts(previous_triage, "code"),
         ),
         "slow_signal_delta": {
             "before": len(previous_triage.get("slow_signals_recent", []) or []),
@@ -346,6 +386,7 @@ def format_bundle_comparison_markdown(diff: Dict[str, Any]) -> str:
     if diff.get("schema") == _IDENTITY_COMPARISON_SCHEMA:
         return _format_identity_comparison_markdown(diff)
 
+    hidden = diff.get("redacted_fields", [])
     lines = [
         "# SMonitor Bundle Comparison",
         "",
@@ -353,22 +394,27 @@ def format_bundle_comparison_markdown(diff: Dict[str, Any]) -> str:
         f"- previous: `{diff['previous_bundle']}`",
         "",
         "## Fingerprints",
-        f"- new: {len(diff['new_fingerprints'])}",
-        f"- disappeared: {len(diff['disappeared_fingerprints'])}",
-        f"- recurrent: {len(diff['recurrent_fingerprints'])}",
-        "",
-        "## Code delta",
     ]
-    changed = False
-    for key, payload in diff.get("code_delta", {}).items():
-        if payload["delta"] == 0:
-            continue
-        changed = True
-        lines.append(
-            f"- `{key}`: {payload['before']} -> {payload['after']} ({payload['delta']:+d})"
+    if "fingerprint" in hidden:
+        lines.append("- redacted")
+    else:
+        lines.extend(
+            [
+                f"- new: {len(diff['new_fingerprints'])}",
+                f"- disappeared: {len(diff['disappeared_fingerprints'])}",
+                f"- recurrent: {len(diff['recurrent_fingerprints'])}",
+            ]
         )
-    if not changed:
-        lines.append("- no code-count changes")
+    lines.extend(["", "## Code delta"])
+    if "code" in hidden:
+        lines.append("- redacted")
+    else:
+        changes = [
+            f"- `{key}`: {row['before']} -> {row['after']} ({row['delta']:+d})"
+            for key, row in diff.get("code_delta", {}).items()
+            if row["delta"] != 0
+        ]
+        lines.extend(changes or ["- no code-count changes"])
     lines.extend(
         [
             "",

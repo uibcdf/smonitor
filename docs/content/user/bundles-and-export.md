@@ -354,8 +354,15 @@ identical capture, and increment it at the next workflow checkpoint.
   corresponding fields in coalesced, duplicate, and slow-signal summaries.
 
 These controls apply to incidents in `report` and `triage` even with
-`--no-events`. Redacting `extra.resource` also removes resource labels from
-counts and rankings.
+`--no-events`. Redacting `source`, `category`, `code`, `fingerprint` or
+`extra.resource` removes the associated count keys and rankings. The
+retained event total stays visible. Redacting `code` masks the code in
+fingerprint rankings and recurrent incidents. Redact `fingerprint` as well
+to omit those groups entirely.
+
+When either rich bundle hides codes or fingerprints, `compare_bundles`
+lists that dimension in `redacted_fields` and leaves its deltas empty.
+Treat those results as unavailable. Other dimensions remain comparable.
 
 ## Redaction policy examples
 
@@ -381,10 +388,11 @@ Omit both structured event payloads.
 smonitor export --out smonitor_bundle --drop-extra --drop-context
 ```
 
-Review rich bundles before sharing. Rendered messages, source names, command
-arguments, and project configuration can still contain local details. Use a
-fresh output path to keep previously exported rows out of a new bundle. For
-example, `--append-events` retains the previous rows in `events.jsonl`.
+Review rich bundles before sharing. Redaction follows structured event
+paths. The same text can still appear independently in rendered messages,
+profiling data, catalogs, policies, command arguments or project configuration.
+Use a fresh output path to keep previously exported rows out of a new
+bundle. For example, `--append-events` retains previous rows in `events.jsonl`.
 
 ## Buffer requirement
 
