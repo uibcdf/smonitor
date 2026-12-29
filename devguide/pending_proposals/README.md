@@ -16,6 +16,8 @@ The table below is generated from front matter by
 
 <!-- generated: devguide_index -->
 
-_No entries._
+| entry | status | issue | summary |
+| --- | --- | --- | --- |
+| [`discovery_cost.md`](discovery_cost.md) | `active` | [MolI/smonitor#61](https://git.uibcdf.org/MolI/smonitor/issues/61) | Reduce automatic discovery overhead while preserving call attribution |
 
 <!-- /generated -->
