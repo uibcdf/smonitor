@@ -16,6 +16,53 @@ def _edges(report):
 
 
 @supported
+def test_indexed_receivers_remain_distinct_across_callers_and_exceptions():
+    class Worker:
+        __hash__ = None
+
+        def __eq__(self, other):
+            raise AssertionError("application equality")
+
+        def take(self, values):
+            return values.pop()
+
+    def another(values):
+        return values.pop()
+
+    a, b, unselected = Worker(), Worker(), Worker()
+    first, second = [4, 3], [2, 1]
+    selection = {
+        "a": a.take,
+        "b": b.take,
+        "first": NativeCallTarget(a.take, list.pop, first),
+        "second": NativeCallTarget(a.take, list.pop, second),
+        "another": NativeCallTarget(another, list.pop, second),
+    }
+    with observe_calls(selection, identity="callable", track_dependencies=True) as scope:
+        assert a.take(first) == 3
+        assert b.take(second) == 1
+        assert unselected.take(first) == 4
+        assert another(second) == 2
+        with pytest.raises(IndexError):
+            b.take(first)
+    report = scope.report()
+    assert report["status"] == "observed"
+    edges = _edges(report)
+    assert set(edges) == {
+        (None, "a"),
+        (None, "b"),
+        (None, "first"),
+        (None, "another"),
+        ("a", "first"),
+        ("b", "second"),
+        ("b", "first"),
+    }
+    assert edges["b", "first"]["unwinds"] == edges[None, "b"]["unwinds"] == 1
+    assert edges[None, "b"]["calls"] == 2
+    assert not scope._callables and not scope._native
+
+
+@supported
 def test_focused_stack_allocations_follow_peak_depth(monkeypatch):
     from smonitor import _call_observation as backend
 

@@ -6,7 +6,7 @@ from statistics import median
 from time import process_time_ns
 
 from smonitor import profiling
-from smonitor.profiling import CallObservation, observe_calls
+from smonitor.profiling import CallObservation, NativeCallTarget, observe_calls
 
 
 def leaf():
@@ -19,6 +19,38 @@ def parent():
 
 def unrelated():
     raise LookupError
+
+
+def _receiver_cost(repetitions, native):
+    class Receiver:
+        def work(self):
+            return 0
+
+    def count(items):
+        return items.count(1)
+
+    receivers = [[] if native else Receiver() for _ in range(32)]
+    targets = {
+        f"target_{i}": NativeCallTarget(count, list.count, obj) if native else obj.work
+        for i, obj in enumerate(receivers)
+    }
+
+    def run():
+        if native:
+            return count(receivers[-1])
+        return receivers[-1].work()
+
+    samples = []
+    for _ in range(5):
+        with observe_calls(targets, identity="code" if native else "callable") as scope:
+            started = process_time_ns()
+            for _ in range(repetitions):
+                run()
+            samples.append(process_time_ns() - started)
+        report = scope.report()
+        assert report["status"] == "observed"
+        assert report["threads"][0]["targets"]["target_31"]["calls"] == repetitions
+    return round(median(samples) / repetitions / 1000, 2)
 
 
 def _unselected_unwind_cost(repetitions):
@@ -86,6 +118,8 @@ def measure(repetitions=4000):
         results[name] = round(median(timings) / repetitions / 1000, 2)
     results["unselected_unwind"] = _unselected_unwind_cost(repetitions)
     results["empty_26"] = _empty_scope_cost()
+    results["method_32"] = _receiver_cost(repetitions, native=False)
+    results["native_32"] = _receiver_cost(repetitions, native=True)
     return results
 
 

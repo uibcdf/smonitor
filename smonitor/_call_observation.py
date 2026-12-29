@@ -141,7 +141,19 @@ class _CallMonitor:
         self._python = {
             id(target.code): i for i, target in enumerate(self._targets) if not target.native
         }
-        self._native = [i for i, target in enumerate(self._targets) if target.native]
+        # Targets keep these identities live until stop. Never hash a receiver
+        # or invoke its equality methods. None denotes an unrestricted receiver.
+        self._native, self._callables = {}, {}
+        for i, target in enumerate(self._targets):
+            if target.native:
+                functions = self._native.setdefault(id(target.code), {})
+            elif identity == "callable":
+                functions = self._callables
+            else:
+                continue
+            receivers = functions.setdefault(id(target.function), {})
+            receiver = None if target.receiver is _ANY_RECEIVER else id(target.receiver)
+            receivers[receiver] = i
         self._metadata = [
             {
                 "label": t.label,
@@ -257,44 +269,52 @@ class _CallMonitor:
         self._callback_errors += 1
         self._running = False
 
-    def _dispatch(self, operation, *args, **kwargs):
+    @staticmethod
+    def _match(functions, function, receiver):
+        receivers = functions.get(id(function))
+        if receivers is None:
+            return None
+        if None in receivers:
+            return receivers[None]
+        return receivers.get(id(receiver))
+
+    def _call(self, code, offset, function, arg0, outcome=None):
         with self._lock:
             if not self._running:
                 return
             self._callbacks += 1
             try:
-                operation(*args, **kwargs)
+                native = self._native.get(id(code)) if self._native else None
+                fn_code = None
+                if outcome is None and self._callables:
+                    fn = function.__func__ if isinstance(function, MethodType) else function
+                    if isinstance(fn, FunctionType) and id(fn.__code__) in self._codes:
+                        fn_code = fn.__code__
+                if native is None and fn_code is None:
+                    return
+                index = self._match(native, function, arg0) if native else None
+                if outcome is not None and index is None:
+                    return
+                state = self._state()
+                if state is None:
+                    return
+                if fn_code is not None:
+                    receiver = function.__self__ if isinstance(function, MethodType) else arg0
+                    state.pending = (fn_code, self._match(self._callables, fn, receiver))
+                if index is not None:
+                    key = (id(code), offset)
+                    if outcome is None:
+                        self._begin(state, key, index)
+                    else:
+                        self._end(state, key, outcome)
             except Exception:
                 self._callback_failed()
 
-    def _call(self, code, offset, function, arg0):
-        native = [i for i in self._native if self._targets[i].code is code]
-        fn = function.__func__ if isinstance(function, MethodType) else function
-        receiver = function.__self__ if isinstance(function, MethodType) else arg0
-        fn_code = fn.__code__ if isinstance(fn, FunctionType) else None
-        if not native and not (self.identity == "callable" and id(fn_code) in self._codes):
-            return
-        state = self._state()
-        if state is None:
-            return
-        if self.identity == "callable" and id(fn_code) in self._codes:
-            selected = next(
-                (
-                    i
-                    for i, target in enumerate(self._targets)
-                    if not target.native
-                    and target.function is fn
-                    and (target.receiver is _ANY_RECEIVER or target.receiver is receiver)
-                ),
-                None,
-            )
-            state.pending = (fn_code, selected)
-        for index in native:
-            target = self._targets[index]
-            if target.function is function and (
-                target.receiver is _ANY_RECEIVER or target.receiver is arg0
-            ):
-                self._begin(state, ("native", id(code), offset), index)
+    def _finish_native(self, code, offset, function, arg0, *, outcome="returns"):
+        self._call(code, offset, function, arg0, outcome)
+
+    def _raise_native(self, code, offset, function, arg0):
+        self._call(code, offset, function, arg0, "unwinds")
 
     def _python_event(self, code, outcome):
         # Only PY_UNWIND is global. Count all delivered callbacks, including
@@ -334,17 +354,6 @@ class _CallMonitor:
     def _unwind_event(self, code, offset, exception):
         self._python_event(code, "unwinds")
 
-    def _finish_native(self, code, offset, function, arg0, *, outcome):
-        if any(
-            self._targets[i].code is code
-            and self._targets[i].function is function
-            and (self._targets[i].receiver is _ANY_RECEIVER or self._targets[i].receiver is arg0)
-            for i in self._native
-        ):
-            state = self._state()
-            if state is not None:
-                self._end(state, ("native", id(code), offset), outcome)
-
     def _python_callbacks(self, events):
         return {
             events.PY_START: self._start,
@@ -373,15 +382,11 @@ class _CallMonitor:
         if self._global_starts:
             global_events |= events.PY_START
         if self.identity == "callable" or self._native:
-            callbacks[events.CALL] = lambda *a: self._dispatch(self._call, *a)
+            callbacks[events.CALL] = self._call
             global_events |= events.CALL
         if self._native:
-            callbacks[events.C_RETURN] = lambda *a: self._dispatch(
-                self._finish_native, *a, outcome="returns"
-            )
-            callbacks[events.C_RAISE] = lambda *a: self._dispatch(
-                self._finish_native, *a, outcome="unwinds"
-            )
+            callbacks[events.C_RETURN] = self._finish_native
+            callbacks[events.C_RAISE] = self._raise_native
             global_events |= events.C_RETURN | events.C_RAISE
         try:
             monitoring.use_tool_id(self.tool_id, self._name)
@@ -480,6 +485,7 @@ class _CallMonitor:
                 self._codes.clear()
             self._python.clear()
             self._native.clear()
+            self._callables.clear()
 
     def __exit__(self, *exc):
         self.stop()
