@@ -111,6 +111,20 @@ def _parse_args() -> argparse.Namespace:
         "--events", help="Path to the separate events.jsonl for the bundle"
     )
     guidance_parser.add_argument("--correlation-id", help="Select evidence from one tool attempt")
+    guidance_parser.add_argument(
+        "--previous-correlation-id", help="Compare with this earlier attempt"
+    )
+    guidance_parser.add_argument("--previous", help="Separate rich bundle for the earlier attempt")
+    guidance_parser.add_argument("--previous-events", help="Separate events.jsonl for --previous")
+    guidance_parser.add_argument(
+        "--retry-check", help="Independent result check (passed or failed)"
+    )
+    guidance_parser.add_argument(
+        "--allow-cause-code", action="append", help="Include this reported cause code (repeatable)"
+    )
+    guidance_parser.add_argument(
+        "--out", help="Also write the attempt comparison to a new HTML file"
+    )
     history_parser = subparsers.add_parser(
         "history", help="View a local history of saved snapshots"
     )
@@ -315,12 +329,40 @@ def main() -> int:
 
     if args.command == "guidance":
         from smonitor._diagnostics import BundleRenderError
-        from smonitor.guidance import evaluate_bundle_guidance
+        from smonitor.guidance import compare_attempt_guidance, evaluate_bundle_guidance
 
         try:
-            result = evaluate_bundle_guidance(
-                args.bundle, args.rules, events_path=args.events, correlation_id=args.correlation_id
+            comparison = (
+                args.previous_correlation_id,
+                args.previous,
+                args.previous_events,
+                args.retry_check,
+                args.allow_cause_code,
+                args.out,
             )
+            if any(value is not None for value in comparison):
+                result = compare_attempt_guidance(
+                    args.bundle,
+                    args.rules,
+                    events_path=args.events,
+                    correlation_id=args.correlation_id,
+                    previous_correlation_id=args.previous_correlation_id,
+                    previous_path=args.previous,
+                    previous_events_path=args.previous_events,
+                    retry_check=args.retry_check,
+                    allowed_cause_codes=args.allow_cause_code or (),
+                )
+                if args.out is not None:
+                    from smonitor._html_attempts import render_attempt_guidance
+
+                    render_attempt_guidance(result, args.out)
+            else:
+                result = evaluate_bundle_guidance(
+                    args.bundle,
+                    args.rules,
+                    events_path=args.events,
+                    correlation_id=args.correlation_id,
+                )
         except BundleRenderError as error:
             print(f"[{error.code}] {error}", file=sys.stderr)
             return 2

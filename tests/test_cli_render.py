@@ -299,7 +299,19 @@ def test_guidance_can_scope_mixed_attempts_in_events_and_samples(
     assert "SMONITOR-BUNDLE-GUIDANCE-CORRELATION" in response.err and response.out == ""
 
 
-def test_guidance_command_uses_rich_bundle_without_importing_html(tmp_path, guidance_file):
+@pytest.mark.parametrize(
+    ("options", "schema"),
+    [
+        ([], "smonitor.bundle-guidance@1"),
+        (
+            ["--previous-correlation-id", "old", "--correlation-id", "new"],
+            "smonitor.attempt-guidance@1",
+        ),
+    ],
+)
+def test_guidance_command_uses_rich_bundle_without_importing_html(
+    tmp_path, guidance_file, options, schema
+):
     guide, _ = guidance_file
     bundle = write_bundle(tmp_path / "bundle.json")
     result = subprocess.run(
@@ -313,12 +325,15 @@ def test_guidance_command_uses_rich_bundle_without_importing_html(tmp_path, guid
             str(bundle),
             "--rules",
             str(guide),
+            *options,
         ],
         capture_output=True,
         text=True,
     )
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout)["matches"] == []
+    data = json.loads(result.stdout)
+    assert data["schema"] == schema
+    assert data["matches"] == []
 
 
 @pytest.mark.parametrize("redact", [None, "code", "source", "extra", "extra.argument"])

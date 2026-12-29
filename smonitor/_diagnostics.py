@@ -107,6 +107,10 @@ CODES = {
         "message": "The guidance correlation ID is invalid.",
         "user_hint": "Pass the exact nonempty correlation ID assigned to the tool attempt.",
     },
+    "SMONITOR-BUNDLE-GUIDANCE-COMPARISON": {
+        "message": "The attempt comparison options are invalid.",
+        "user_hint": "Supply two distinct visible correlation IDs. Use --previous-events with --previous. Use passed or failed for --retry-check and approve only visible cause codes.",
+    },
     "SMONITOR-BUNDLE-RENDER-EXISTS": {
         "message": "The report destination already exists.",
         "user_hint": "Choose a new path for --out.",

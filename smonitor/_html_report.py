@@ -255,21 +255,23 @@ def _cards(metrics):
     return f'<dl class="metrics">{content}</dl>'
 
 
+def _guidance_action(rule):
+    link = ""
+    if rule.documentation:
+        url = escape(rule.documentation, quote=True)
+        link = f'<a href="{url}" rel="noreferrer">Documentation</a>'
+    return (
+        f'<code class="identity">{escape(rule.code)}</code> · '
+        f'<code class="identity">{escape(rule.source)}</code> · '
+        f'<code class="identity">{escape(rule.argument)}</code>'
+        f"<p>{escape(rule.action)}</p>{link}"
+    )
+
+
 def _guidance_section(rules, heading, section_id):
     if not rules:
         return ""
-    rows = []
-    for rule in rules:
-        link = ""
-        if rule.documentation:
-            url = escape(rule.documentation, quote=True)
-            link = f'<a href="{url}" rel="noreferrer">Documentation</a>'
-        rows.append(
-            f'<li><code class="identity">{escape(rule.code)}</code> · '
-            f'<code class="identity">{escape(rule.source)}</code> · '
-            f'<code class="identity">{escape(rule.argument)}</code>'
-            f"<p>{escape(rule.action)}</p>{link}</li>"
-        )
+    rows = [f"<li>{_guidance_action(rule)}</li>" for rule in rules]
     return (
         f'<section aria-labelledby="{section_id}">'
         f'<{heading} id="{section_id}">Diagnostic guidance</{heading}>'
