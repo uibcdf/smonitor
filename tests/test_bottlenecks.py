@@ -187,13 +187,68 @@ def test_incomplete_or_different_workload_has_no_ranking(change, reason):
     assert result["functions"] == result["dependencies"] == []
 
 
-def test_counts_mode_omits_unmeasured_time():
-    capture = _capture()
-    capture["mode"] = "counts"
+def _limited_capture(mode, calls=10):
+    capture = _capture(calls)
+    capture["mode"] = mode
     for row in [*capture["threads"][0]["targets"].values(), *capture["dependencies"]]:
         for key in row:
-            if key.endswith("_ns"):
+            if key.endswith("_ns") and not key.endswith(f"_{mode}_ns"):
                 row[key] = None
+    return capture
+
+
+@pytest.mark.parametrize(("mode", "delta"), [("wall", 60), ("cpu", 10)])
+def test_single_clock_comparison_uses_an_available_metric(mode, delta):
+    current, previous = _limited_capture(mode, 20), _limited_capture(mode)
+    result = profiling.analyze_bottlenecks(current, previous=previous)
+    assert result["metric"] == mode and result["status"] == "available"
+    assert result["functions"][0]["change"]["delta_ns"] == delta
+    assert result["dependencies"][0]["change"]["volume_effect_ns"] == delta
+    counts = profiling.analyze_bottlenecks(current, previous=previous, metric="calls")
+    assert counts["dependencies"][0]["change"] == {"delta_calls": 10}
+    mixed = profiling.analyze_bottlenecks(current, previous=_capture(), metric=mode)
+    assert mixed["reason"] == "selection_mismatch"
+
+
+@pytest.mark.parametrize(("mode", "missing"), [("cpu", "wall"), ("wall", "cpu")])
+def test_cli_reports_a_missing_clock_without_ranking(tmp_path, monkeypatch, capsys, mode, missing):
+    path, out = tmp_path / "scope.json", tmp_path / "scope.html"
+    path.write_text(json.dumps(_limited_capture(mode)), encoding="utf-8")
+    assert _run(monkeypatch, path) == 0
+    assert json.loads(capsys.readouterr().out)["metric"] == mode
+    assert _run(monkeypatch, path, "--previous", path, "--metric", missing, "--out", out) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "insufficient_evidence"
+    assert result["reason"] == "timings_unavailable" and result["metric"] == missing
+    assert result["functions"] == result["dependencies"] == []
+    page = out.read_text(encoding="utf-8")
+    assert "Insufficient evidence" in page and "<table>" not in page
+    assert "--metric" in page
+
+
+@pytest.mark.parametrize(
+    ("edge", "key", "bad"),
+    [
+        (False, "inclusive_wall_ns", 0),
+        (False, "selected_exclusive_wall_ns", 0),
+        (True, "inclusive_wall_ns", 0),
+        (True, "inclusive_thread_cpu_ns", None),
+        (False, "inclusive_thread_cpu_ns", None),
+        (False, "selected_exclusive_thread_cpu_ns", 11),
+        (True, "inclusive_thread_cpu_ns", 21),
+    ],
+)
+def test_single_clock_capture_rejects_inconsistent_durations(edge, key, bad):
+    capture = _limited_capture("cpu")
+    row = capture["dependencies"][0] if edge else capture["threads"][0]["targets"]["analysis"]
+    row[key] = bad
+    with pytest.raises(profiling.ObservationError) as caught:
+        profiling.analyze_bottlenecks(capture, metric="calls")
+    assert caught.value.code == "SMONITOR-BOTTLENECK-INPUT"
+
+
+def test_counts_mode_omits_unmeasured_time():
+    capture = _limited_capture("counts")
     result = profiling.analyze_bottlenecks(capture, previous=capture)
     assert result["metric"] == "calls" and result["functions"][0]["calls"] == 10
     assert result["functions"][0]["selected_exclusive_ns"] is None

@@ -6,7 +6,12 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from smonitor.profiling import NativeCallTarget, ObservationError, observe_calls
+from smonitor.profiling import (
+    NativeCallTarget,
+    ObservationError,
+    analyze_bottlenecks,
+    observe_calls,
+)
 
 supported = pytest.mark.skipif(not hasattr(sys, "monitoring"), reason="CPython 3.12+ capability")
 
@@ -122,6 +127,46 @@ def test_unrelated_unwind_counts_as_a_callback_without_closing_a_target(mode):
 
 
 @supported
+@pytest.mark.parametrize(
+    ("mode", "clock", "absent"),
+    [("wall", "wall_ns", "thread_cpu_ns"), ("cpu", "thread_cpu_ns", "wall_ns")],
+)
+def test_single_clock_observations_read_only_the_selected_clock(monkeypatch, mode, clock, absent):
+    def outer():
+        return leaf()
+
+    def leaf():
+        return 1
+
+    def disabled():
+        raise AssertionError("unexpected per-call clock read")
+
+    ticks = iter((10, 11, 16, 20, 25, 25))
+    with observe_calls({"outer": outer, "leaf": leaf}, mode=mode, track_dependencies=True) as scope:
+        # Scope totals have their own boundary samples in every mode.
+        with monkeypatch.context() as patch:
+            patch.setattr("time.perf_counter_ns", ticks.__next__ if mode == "wall" else disabled)
+            patch.setattr("time.thread_time_ns", ticks.__next__ if mode == "cpu" else disabled)
+            assert outer() == 1
+            assert leaf() == 1
+    report = scope.report()
+    assert report["status"] == "observed" and report["mode"] == mode
+    assert next(ticks, None) is None
+    assert report["scope_wall_ns"] >= 0 and report["scope_process_cpu_ns"] >= 0
+    targets = report["threads"][0]["targets"]
+    edges = _edges(report)
+    assert targets["outer"]["inclusive_" + clock] == 10
+    assert targets["outer"]["selected_exclusive_" + clock] == 5
+    assert targets["leaf"]["selected_exclusive_" + clock] == 5
+    assert edges["outer", "leaf"]["inclusive_" + clock] == 5
+    assert edges[None, "leaf"]["inclusive_" + clock] == 0
+    for row in (*targets.values(), *edges.values()):
+        assert row["inclusive_" + absent] is None
+    assert all(row["selected_exclusive_" + absent] is None for row in targets.values())
+    assert analyze_bottlenecks(report)["status"] == "available"
+
+
+@supported
 def test_reused_frames_reset_child_clocks_and_parent_on_a_later_exception(monkeypatch):
     def outer():
         pass
@@ -196,7 +241,8 @@ def test_dependencies_use_the_nearest_selected_parent_and_exact_clocks(monkeypat
 
 
 @supported
-def test_unselected_alias_is_transparent_and_native_unwinds_are_counted():
+@pytest.mark.parametrize("mode", ["counts", "wall", "cpu", "timings"])
+def test_unselected_alias_is_transparent_and_native_unwinds_are_counted(mode):
     items = ["private-value"]
 
     def leaf():
@@ -211,9 +257,7 @@ def test_unselected_alias_is_transparent_and_native_unwinds_are_counted():
     ignored = wrapper(leaf)
     outer = wrapper(ignored)
     targets = {"outer": outer, "leaf": leaf, "pop": NativeCallTarget(leaf, list.pop, items)}
-    with observe_calls(
-        targets, identity="callable", mode="counts", track_dependencies=True
-    ) as capture:
+    with observe_calls(targets, identity="callable", mode=mode, track_dependencies=True) as capture:
         assert outer() == "private-value"
         with pytest.raises(IndexError):
             outer()
@@ -224,11 +268,14 @@ def test_unselected_alias_is_transparent_and_native_unwinds_are_counted():
     assert set(edges) == {(None, "outer"), ("outer", "leaf"), ("leaf", "pop")}
     for edge in edges.values():
         assert edge["calls"] == 2 and edge["unwinds"] == 1
-        assert edge["inclusive_wall_ns"] is None and edge["inclusive_thread_cpu_ns"] is None
+        assert (edge["inclusive_wall_ns"] is None) == (mode in ("counts", "cpu"))
+        assert (edge["inclusive_thread_cpu_ns"] is None) == (mode in ("counts", "wall"))
+    assert analyze_bottlenecks(report)["status"] == "available"
 
 
 @supported
-def test_recursion_crosses_no_thread_boundaries():
+@pytest.mark.parametrize("mode", ["wall", "cpu", "timings"])
+def test_recursion_crosses_no_thread_boundaries(mode):
     def walk(depth):
         return 1 + walk(depth - 1) if depth else 1
 
@@ -237,7 +284,7 @@ def test_recursion_crosses_no_thread_boundaries():
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         with observe_calls(
-            {"launch": launch, "walk": walk}, threads="all", track_dependencies=True
+            {"launch": launch, "walk": walk}, threads="all", mode=mode, track_dependencies=True
         ) as capture:
             assert launch(pool) == 5
     edges = _edges(capture.report())
@@ -245,6 +292,7 @@ def test_recursion_crosses_no_thread_boundaries():
     assert edges[None, "walk"]["calls"] == 1
     assert edges["walk", "walk"]["calls"] == 3
     assert len(edges) == 4
+    assert analyze_bottlenecks(capture.report())["metric"] == ("cpu" if mode == "cpu" else "wall")
 
 
 @supported
@@ -263,6 +311,7 @@ def test_default_report_keeps_its_original_shape():
     "options",
     [
         {"track_dependencies": 1},
+        {"mode": []},
         {"workload_id": ""},
         {"workload_id": "private/path"},
         {"workload_id": "x" * 129},

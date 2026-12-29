@@ -55,7 +55,9 @@ def _parse_args() -> argparse.Namespace:
     )
     bottlenecks.add_argument("observation", help="Local JSON report from observe_calls")
     bottlenecks.add_argument("--previous", help="Earlier observation of the same workload")
-    bottlenecks.add_argument("--metric", help="Rank by wall, cpu or calls")
+    bottlenecks.add_argument(
+        "--metric", help="Rank by wall, cpu or calls (default is the first available in that order)"
+    )
     bottlenecks.add_argument("--limit", type=int, default=10, help="Rows per ranking (1–64)")
     bottlenecks.add_argument("--out", help="Also create a new offline HTML report")
     share_parser = subparsers.add_parser(

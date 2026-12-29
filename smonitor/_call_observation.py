@@ -24,6 +24,8 @@ from ._diagnostics import ObservationError
 
 _ANY_RECEIVER = object()
 _TARGET_LABEL = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+# The first available clock is the default for offline ranking.
+_MODE_CLOCKS = {"timings": ("wall", "cpu"), "wall": ("wall",), "cpu": ("cpu",), "counts": ()}
 
 
 @dataclass(frozen=True)
@@ -118,8 +120,15 @@ class _CallMonitor:
         self._dependencies = {} if track_dependencies else None
         if identity not in ("code", "callable") or threads not in ("current", "all"):
             _invalid("identity_or_threads")
-        if mode not in ("counts", "timings") or type(tool_id) is not int or not 0 <= tool_id <= 5:
+        if (
+            not isinstance(mode, str)
+            or mode not in _MODE_CLOCKS
+            or type(tool_id) is not int
+            or not 0 <= tool_id <= 5
+        ):
             _invalid("mode_or_tool_id")
+        self._track_wall = "wall" in _MODE_CLOCKS[mode]
+        self._track_cpu = "cpu" in _MODE_CLOCKS[mode]
         for name, value, limit in (
             ("max_events", max_events, 10_000_000),
             ("max_threads", max_threads, 1024),
@@ -202,23 +211,26 @@ class _CallMonitor:
         parent = state.stack[-1] if depth else None
         # An unselected callable alias passes through its selected ancestor.
         frame.parent = parent.parent if parent is not None and parent.target is None else parent
-        if self.mode == "timings":
-            frame.child_wall = frame.child_cpu = 0
+        if self._track_wall:
+            frame.child_wall = 0
             frame.wall = time.perf_counter_ns()
+        if self._track_cpu:
+            frame.child_cpu = 0
             frame.cpu = time.thread_time_ns()
         state.stack.append(frame)
         if index is not None:
             row = state.rows.get(index)
             if row is None:
-                start = 0 if self.mode == "timings" else None
+                wall = 0 if self._track_wall else None
+                cpu = 0 if self._track_cpu else None
                 row = state.rows[index] = {
                     "calls": 0,
                     "returns": 0,
                     "unwinds": 0,
-                    "inclusive_wall_ns": start,
-                    "selected_exclusive_wall_ns": start,
-                    "inclusive_thread_cpu_ns": start,
-                    "selected_exclusive_thread_cpu_ns": start,
+                    "inclusive_wall_ns": wall,
+                    "selected_exclusive_wall_ns": wall,
+                    "inclusive_thread_cpu_ns": cpu,
+                    "selected_exclusive_thread_cpu_ns": cpu,
                 }
             row["calls"] += 1
 
@@ -234,20 +246,19 @@ class _CallMonitor:
             return
         row = state.rows[frame.target]
         row[outcome] += 1
-        wall = cpu = None
-        if self.mode == "timings":
-            wall, cpu = time.perf_counter_ns() - frame.wall, time.thread_time_ns() - frame.cpu
-            row["inclusive_wall_ns"] += wall
-            row["inclusive_thread_cpu_ns"] += cpu
-            row["selected_exclusive_wall_ns"] += max(0, wall - frame.child_wall)
-            row["selected_exclusive_thread_cpu_ns"] += max(0, cpu - frame.child_cpu)
-        elif self._dependencies is None:
-            return
-
+        wall = time.perf_counter_ns() - frame.wall if self._track_wall else None
+        cpu = time.thread_time_ns() - frame.cpu if self._track_cpu else None
         parent = frame.parent
-        if parent is not None and wall is not None:
-            parent.child_wall += wall
-            parent.child_cpu += cpu
+        if wall is not None:
+            row["inclusive_wall_ns"] += wall
+            row["selected_exclusive_wall_ns"] += max(0, wall - frame.child_wall)
+            if parent is not None:
+                parent.child_wall += wall
+        if cpu is not None:
+            row["inclusive_thread_cpu_ns"] += cpu
+            row["selected_exclusive_thread_cpu_ns"] += max(0, cpu - frame.child_cpu)
+            if parent is not None:
+                parent.child_cpu += cpu
         if self._dependencies is not None:
             pair = (parent.target if parent is not None else None, frame.target)
             edge = self._dependencies.get(pair)
@@ -262,6 +273,7 @@ class _CallMonitor:
             edge["unwinds"] += outcome == "unwinds"
             if wall is not None:
                 edge["inclusive_wall_ns"] += wall
+            if cpu is not None:
                 edge["inclusive_thread_cpu_ns"] += cpu
 
     def _callback_failed(self):
@@ -612,6 +624,8 @@ def observe_calls(targets: Mapping[str, Any], **options) -> CallObservation:
     CPython 3.12–3.14 with the GIL is supported. Code selection aggregates every
     callable sharing the selected code. Callable selection additionally needs
     Python CALL events. The scope retains no frames, argument/return payloads or
-    exception objects. Timings include monitoring overhead.
+    exception objects. Set ``mode`` to ``"wall"`` or ``"cpu"`` to collect just
+    elapsed or thread CPU time per call, ``"counts"`` to skip both or
+    ``"timings"`` (default) for both. Timings include monitoring overhead.
     """
     return CallObservation(targets, **options)

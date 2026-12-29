@@ -60,8 +60,8 @@ def discover_calls(
 def analyze_bottlenecks(observation, *, previous=None, metric=None, limit=10):
     """Rank selected functions and dependencies from report dictionaries or JSON paths.
 
-    The metric defaults to wall time for timed scopes and calls for count-only
-    scopes. A comparison requires the same workload ID and target selection.
+    The metric defaults to wall time when available, then thread CPU time,
+    then calls. Comparisons require the same workload ID, mode and selection.
     """
     from ._bottlenecks import _analyze
 

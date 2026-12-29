@@ -9,7 +9,7 @@ from heapq import nsmallest
 from pathlib import Path
 
 from ._bundle_input import _unique_object
-from ._call_observation import _TARGET_LABEL
+from ._call_observation import _MODE_CLOCKS, _TARGET_LABEL
 from ._diagnostics import ObservationError
 from ._profiling_policy import _valid_workload
 
@@ -39,7 +39,7 @@ def _number(value):
     return value
 
 
-def _target_cost(row, timed, *, dependency=False):
+def _target_cost(row, clocks, *, dependency=False):
     calls = _number(row["calls"])
     unwinds = _number(row["unwinds"])
     if not calls or unwinds > calls:
@@ -47,10 +47,10 @@ def _target_cost(row, timed, *, dependency=False):
     if not dependency and _number(row["returns"]) + unwinds != calls:
         raise ValueError
     cost = Counter(calls=calls, unwinds=unwinds)
-    for clock in _CLOCKS.values():
+    for metric, clock in _CLOCKS.items():
         inclusive = "inclusive_" + clock
         exclusive = "selected_exclusive_" + clock
-        if not timed:
+        if metric not in clocks:
             if row[inclusive] is not None or (not dependency and row[exclusive] is not None):
                 raise ValueError
             continue
@@ -62,7 +62,7 @@ def _target_cost(row, timed, *, dependency=False):
     return cost
 
 
-def _functions(threads, targets, timed):
+def _functions(threads, targets, clocks):
     functions = defaultdict(Counter)
     for sequence, thread in enumerate(threads):
         if _number(thread["sequence"]) != sequence or not isinstance(thread["targets"], dict):
@@ -70,11 +70,11 @@ def _functions(threads, targets, timed):
         for name, row in thread["targets"].items():
             if name not in targets:
                 raise ValueError
-            functions[name].update(_target_cost(row, timed))
+            functions[name].update(_target_cost(row, clocks))
     return dict(functions)
 
 
-def _dependencies(rows, functions, timed):
+def _dependencies(rows, functions, clocks):
     """Verify incoming calls and selected child clocks, including recursion."""
     if not isinstance(rows, list) or len(rows) > len(functions) * (len(functions) + 1):
         raise ValueError
@@ -87,14 +87,15 @@ def _dependencies(rows, functions, timed):
         key = parent, target
         if key in pairs:
             raise ValueError
-        cost = pairs[key] = _target_cost(row, timed, dependency=True)
+        cost = pairs[key] = _target_cost(row, clocks, dependency=True)
         incoming[target].update(cost)
         if parent is not None:
             children[parent].update(cost)
     for name, totals in functions.items():
         if any(incoming[name][k] != totals[k] for k in ("calls", "unwinds")):
             raise ValueError
-        for clock in _CLOCKS.values():
+        for metric in clocks:
+            clock = _CLOCKS[metric]
             inclusive = "inclusive_" + clock
             if incoming[name][inclusive] != totals[inclusive]:
                 raise ValueError
@@ -118,7 +119,7 @@ def _read_capture(source):
     if (
         report["schema"] != "smonitor.call-observation@1"
         or report["backend"] != "cpython.sys.monitoring"
-        or report["mode"] not in ("counts", "timings")
+        or report["mode"] not in _MODE_CLOCKS
         or report["identity"] not in ("code", "callable")
         or report["thread_scope"] not in ("current", "all")
         or report["status"] not in ("observed", "incomplete")
@@ -152,10 +153,10 @@ def _read_capture(source):
     # Interrupted scopes can have open stacks. They cannot support a ranking.
     functions, dependencies = {}, {}
     if not incomplete:
-        timed = report["mode"] == "timings"
-        functions = _functions(report["threads"], targets, timed)
+        clocks = _MODE_CLOCKS[report["mode"]]
+        functions = _functions(report["threads"], targets, clocks)
         if "dependencies" in report:
-            dependencies = _dependencies(report["dependencies"], functions, timed)
+            dependencies = _dependencies(report["dependencies"], functions, clocks)
     return _Capture(workload, targets, coverage, functions, dependencies)
 
 
@@ -179,7 +180,7 @@ def _evidence_issue(current, previous, metric):
             current.coverage[k] != previous.coverage[k] for k in fields
         ):
             return "selection_mismatch"
-    if metric != "calls" and current.coverage["mode"] == "counts":
+    if metric != "calls" and metric not in _MODE_CLOCKS[current.coverage["mode"]]:
         return "timings_unavailable"
     return None
 
@@ -244,7 +245,8 @@ def _analyze(observation, *, previous, metric, limit):
     current = _load(observation)
     baseline = _load(previous) if previous is not None else None
     if metric is None:
-        metric = "calls" if current.coverage["mode"] == "counts" else "wall"
+        clocks = _MODE_CLOCKS[current.coverage["mode"]]
+        metric = clocks[0] if clocks else "calls"
     result = {
         "schema": "smonitor.bottlenecks@1",
         "metric": metric,

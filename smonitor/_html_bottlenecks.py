@@ -18,7 +18,10 @@ _REASONS = {
     "workload_unavailable": "Record both scopes with the same explicit workload ID.",
     "workload_mismatch": "Select two observations of the same workload.",
     "selection_mismatch": "Match target labels and kinds, identity, thread scope, mode and dependency tracking.",
-    "timings_unavailable": "Rank by calls or repeat the observation with timing enabled.",
+    "timings_unavailable": (
+        "This clock was disabled. Omit --metric to use the recorded metric, "
+        "choose --metric calls or repeat the observation with both clocks enabled."
+    ),
 }
 _STYLE = """
   .finding { padding: 1rem 1.25rem; border-left: .3rem solid #236f76;
