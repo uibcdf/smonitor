@@ -16,8 +16,6 @@ The table below is generated from front matter by
 
 <!-- generated: devguide_index -->
 
-| entry | status | issue | summary |
-| --- | --- | --- | --- |
-| [`focused_observation_cost.md`](focused_observation_cost.md) | `active` | [MolI/smonitor#62](https://git.uibcdf.org/MolI/smonitor/issues/62) | Reduce the cost of focused Python call observation in Sentinel |
+_No entries._
 
 <!-- /generated -->

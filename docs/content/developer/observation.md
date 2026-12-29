@@ -127,8 +127,11 @@ Selection meanings are explicit:
   including unlisted closures/decorator wrappers. A code object receives one
   label. Distinct code objects are compared by identity.
 - `identity="callable"` additionally observes Python CALL events to match the
-  selected function and, for bound methods, its receiver identity. Unlisted
-  aliases sharing that code remain excluded. Entries without an attributable
+  selected function and, for bound methods, its receiver identity. Receiver
+  matching uses object identity and accepts unhashable objects. The callback
+  checks the concrete Python type of callables so unrelated objects can keep
+  their own `__class__` properties private. Unlisted aliases sharing that
+  code remain excluded. Entries without an attributable
   Python CALL, such as some C-initiated callbacks, are counted as unattributed
   and make the observation incomplete.
 - `threads="current"` restricts delivery to the entering thread.
@@ -150,6 +153,14 @@ GC collection/collected/uncollectable counters are process-wide before/after
 snapshots. `gc_elapsed_ns` is unavailable (`None`) because the supported elapsed
 callback route would change an application's callback admission. Observation
 allocations can themselves affect collection counts.
+
+For repeated measurements, keep the target selection as small as the question
+allows. Code identity uses local Python entry and return events. The interpreter
+delivers exception unwinds globally, so the `callbacks` counter can exceed
+twice the selected call count. Callable and native selections also subscribe
+to global call events. The observer reuses internal records up to the peak
+selected stack depth of each observed thread and releases them at shutdown.
+Use `mode="counts"` when both duration clocks are unnecessary.
 
 For a precise supported native call:
 

@@ -17,8 +17,6 @@ The table below is generated from front matter by
 
 <!-- generated: devguide_index -->
 
-| entry | status | issue | summary |
-| --- | --- | --- | --- |
-| [`callable_type_lookup.md`](callable_type_lookup.md) | `active` | [MolI/smonitor#63](https://git.uibcdf.org/MolI/smonitor/issues/63) | Callable observation can invoke an unrelated object's __class__ property |
+_No entries._
 
 <!-- /generated -->

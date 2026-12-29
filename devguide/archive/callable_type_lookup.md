@@ -1,14 +1,14 @@
 ---
 summary: Callable observation can invoke an unrelated object's __class__ property
 issue: MolI/smonitor#63
-status: active
+status: resolved
 opened: 2026-12-29
-closed:
+closed: 2026-12-29
 severity: medium
 verification: reproduced
 area: [profiling, observation]
-guard:
-normative:
+guard: tests/test_call_observation.py::test_callable_selection_never_probes_unrelated_class_properties
+normative: docs/content/developer/observation.md
 blocked_by: []
 supersedes: []
 ---
@@ -43,3 +43,11 @@ that side effect in place.
 Default code identity did not read the property. Its report was complete.
 The evidence concerns a global CALL callback. It does not establish an
 issue with the body of either function.
+
+## Resolution
+
+Commit `2d103ce` examines concrete Python function and method types
+before reading their built-in attributes. The guard fails on the original
+property access. It requires zero accesses and a complete report containing
+the later selected call. A callback that merely caught the exception
+would fail the first assertion.

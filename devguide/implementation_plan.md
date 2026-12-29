@@ -20,7 +20,44 @@ to qualify the exact revision. Record partial checks separately.
 | Selected call costs | `8dca858`, `75a02e6` for MolI/smonitor#57 | Reconcile parent and child clocks, isolate an extra call and repeat the [contact analysis](#selected-call-control). |
 | Call discovery | `ab4f32d`, `ff05793` for MolI/smonitor#60 | Find late candidates, withhold partial rankings and [repeat the control using package names](#automatic-call-discovery). |
 | Discovery cost | `d5a2022` for MolI/smonitor#61 | [Compare both revisions](#discovery-cost) and verify counts, clock choice and recursive attribution. |
+| Focused observation | `88f71cf`, `9a99c97`, `2d103ce` for MolI/smonitor#62–63 | [Measure selected calls](#focused-observation-cost), check object identity and keep unrelated properties untouched. |
 | Sentinel | [Session audit](#molsysmt-session-audit) | Record the exact software revisions, output agreement and evidence gaps. A second maintainer must record an independent replay before closing the adoption check. |
+
+### Focused observation cost
+
+Run [the benchmark](../benchmarks/selected_call_cost.py) from `2d103ce`
+with both checkouts. Use absolute paths from outside the source tree.
+
+```bash
+PYTHONPATH="$checkout" python -B "$script"
+```
+
+The following ranges cover two fresh interpreters per revision on Linux
+with Python 3.14.10 in base, candidate, candidate, base order. The script
+reports median process CPU per operation in microseconds across five scopes
+of 4,000 operations. The empty scope control measures entry and exit after
+construction over 21 scopes. The receiver cases call the last of 32
+selected objects. All values include the underlying operation.
+
+| Operation | `46bd386` µs | `2d103ce` µs |
+| --- | ---: | ---: |
+| Nested pair, both clocks | 17.89–18.17 | 12.67–14.18 |
+| Nested pair, dependency tracking | 19.38–19.54 | 13.89–13.95 |
+| Nested pair, counts | 9.99 | 6.11–6.68 |
+| Unrelated exception | 1.81–1.84 | 0.92 |
+| Bound method | 18.86–20.38 | 8.94–8.97 |
+| Native method | 30.80–33.37 | 8.99–9.02 |
+| Empty scope with 26 targets | 58.61–59.78 | 57.56–58.05 |
+| Discovery control | 6.08–6.21 | 6.14–6.22 |
+
+For a workload comparison, run the [automatic contact control](#automatic-call-discovery)
+in base, candidate, candidate, base order and then in reverse revision
+assignments. Use the same script and fixtures in fresh processes. In each
+`cost.json` subtract plain CPU from focused CPU to estimate the additional
+cost. Also compare `scope_process_cpu_ns` for all three longer observations.
+Check the [explicit selection](#selected-call-control) separately in the
+first ordering. Reconcile target labels, counts, unwinds, dependency
+counts, callbacks and scientific digests before interpreting timing changes.
 
 ### Discovery cost
 
