@@ -2,6 +2,7 @@
 
 import gc
 import json
+import subprocess
 import sys
 import threading
 import weakref
@@ -268,17 +269,66 @@ def test_shared_code_across_globals_invalidates_the_selection(other, tmp_path):
 
 @supported
 def test_newly_defined_bodies_are_found_and_other_codes_are_released():
-    with profiling.discover_calls(["demo"], metric="calls", limit=1) as scope:
-        app = _module("demo.child", "def first(): return 2\ndef second(): return 4")
-        code = weakref.ref(app["first"].__code__)
-        app["first"]()
-        app["second"]()
-        app["second"]()
-    del app
-    gc.collect()
-    assert code() is None
-    assert list(scope.targets()) == ["demo.child.second"]
-    assert "thread" not in json.dumps(scope.report())
+    # Coverage's sys.monitoring backend keeps its own strong references to
+    # executed code. Test collection with SMonitor as the only observer.
+    program = """
+import gc, json, sys, weakref
+sys.path.insert(0, sys.argv[1])
+from smonitor import profiling
+
+with profiling.discover_calls(["demo"], metric="calls", limit=1) as scope:
+    app = {"__name__": "demo.child"}
+    exec("def first(): return 2\\ndef second(): return 4", app)
+    code = weakref.ref(app["first"].__code__)
+    app["first"]()
+    app["second"]()
+    app["second"]()
+del app
+gc.collect()
+assert code() is None
+assert list(scope.targets()) == ["demo.child.second"]
+assert "thread" not in json.dumps(scope.report())
+"""
+    root = Path(smonitor.__file__).resolve().parents[1]
+    subprocess.run([sys.executable, "-IB", "-c", program, str(root)], check=True, timeout=15)
+
+
+@supported
+def test_replay_counts_code_identity_and_balances_first_call_and_recursion():
+    # Monitoring callbacks are invisible to other tools. Replay the start
+    # and exit events directly as well as exercising live calls above.
+    first = _module("demo", "def same(): return 1")["same"].__code__
+    second = first.replace()
+    with profiling.discover_calls([__name__], metric="calls") as scope:
+        for code in (first, first, second):
+            scope._start_event(code, 0)
+        for code in (second, first, first):
+            scope._finish_python(code, 0, None, outcome="returns")
+    assert list(scope.targets().values()) == [first, second]
+    assert list(scope.targets().values())[1] is second
+    assert [row["calls"] for row in scope.report()["functions"]] == [2, 1]
+    assert scope.report()["coverage"]["open_frames"] == 0
+
+
+@supported
+@pytest.mark.parametrize(
+    ("bounds", "reason"),
+    [
+        ({"max_candidates": 1}, "candidate_limit"),
+        ({"max_depth": 1}, "depth_limit"),
+        ({"max_events": 1}, "event_limit"),
+    ],
+)
+def test_replay_interrupted_discovery_releases_every_local_event(bounds, reason):
+    app = _module("demo", "def first(): pass\ndef second(): pass")
+    codes = [app[name].__code__ for name in ("first", "second")]
+    with profiling.discover_calls(["demo"], **bounds) as scope:
+        for code in codes:
+            scope._discover(code, "demo")
+    assert scope.report()["reason"] == reason
+    assert scope.report()["coverage"]["open_frames"] == 1
+    assert not scope.targets()
+    assert all(not sys.monitoring.get_local_events(3, code) for code in codes)
 
 
 @supported
