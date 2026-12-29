@@ -1,4 +1,4 @@
-"""Measure observer CPU for a fixed pair of nested calls in fresh scopes."""
+"""Measure CPU in microseconds per pair, unrelated exception or empty scope."""
 
 from inspect import signature
 from json import dumps
@@ -17,9 +17,43 @@ def parent():
     return leaf()
 
 
+def unrelated():
+    raise LookupError
+
+
+def _unselected_unwind_cost(repetitions):
+    samples = []
+    for _ in range(5):
+        with observe_calls({"parent": parent}) as scope:
+            started = process_time_ns()
+            for _ in range(repetitions):
+                try:
+                    unrelated()
+                except LookupError:
+                    pass
+            samples.append(process_time_ns() - started)
+        report = scope.report()
+        assert report["status"] == "observed" and not report["threads"]
+        assert report["callbacks"] == repetitions
+    return round(median(samples) / repetitions / 1000, 2)
+
+
+def _empty_scope_cost():
+    targets = {f"target_{i}": leaf.__code__.replace() for i in range(26)}
+    samples = []
+    for _ in range(21):
+        scope = observe_calls(targets)
+        started = process_time_ns()
+        with scope:
+            pass
+        samples.append(process_time_ns() - started)
+        assert scope.report()["status"] == "observed"
+    return round(median(samples) / 1000, 2)
+
+
 def measure(repetitions=4000):
     targets = {"parent": parent, "leaf": leaf}
-    options = {"default": {}}
+    options = {"default": {}, "counts": {"mode": "counts"}}
     if "track_dependencies" in signature(CallObservation).parameters:
         options["tracked"] = {"track_dependencies": True}
     if hasattr(profiling, "discover_calls"):
@@ -46,10 +80,12 @@ def measure(repetitions=4000):
                 continue
             assert report["status"] == "observed"
             assert report["threads"][0]["targets"]["leaf"]["calls"] == repetitions
-            if kwargs:
+            if kwargs.get("track_dependencies"):
                 assert len(report["dependencies"]) == 2
                 assert all(row["calls"] == repetitions for row in report["dependencies"])
         results[name] = round(median(timings) / repetitions / 1000, 2)
+    results["unselected_unwind"] = _unselected_unwind_cost(repetitions)
+    results["empty_26"] = _empty_scope_cost()
     return results
 
 

@@ -16,6 +16,99 @@ def _edges(report):
 
 
 @supported
+def test_focused_stack_allocations_follow_peak_depth(monkeypatch):
+    from smonitor import _call_observation as backend
+
+    allocated = 0
+    make_frame = backend._Frame
+
+    def allocate(*args, **kwargs):
+        nonlocal allocated
+        allocated += 1
+        return make_frame(*args, **kwargs)
+
+    def leaf():
+        return 1
+
+    def parent():
+        return leaf()
+
+    monkeypatch.setattr(backend, "_Frame", allocate)
+    with observe_calls({"parent": parent, "leaf": leaf}, track_dependencies=True) as scope:
+        for _ in range(50):
+            assert parent() == 1
+        assert leaf() == 1
+    report = scope.report()
+    assert allocated <= 2
+    assert report["status"] == "observed"
+    assert report["open_frames_at_stop"] == 0
+    edges = _edges(report)
+    assert edges[None, "parent"]["calls"] == edges["parent", "leaf"]["calls"] == 50
+    assert edges[None, "leaf"]["calls"] == 1
+
+
+@supported
+@pytest.mark.parametrize("mode", ["counts", "timings"])
+def test_unrelated_unwind_counts_as_a_callback_without_closing_a_target(mode):
+    def unrelated():
+        raise LookupError("external")
+
+    def leaf():
+        try:
+            unrelated()
+        except LookupError:
+            return 7
+
+    def parent():
+        return leaf()
+
+    with observe_calls(
+        {"parent": parent, "leaf": leaf}, mode=mode, track_dependencies=True
+    ) as scope:
+        assert parent() == 7
+    report = scope.report()
+    assert report["status"] == "observed" and report["callbacks"] == 5
+    assert not report["unmatched_exits"]
+    assert all(row["returns"] == 1 for row in report["threads"][0]["targets"].values())
+    assert all(row["unwinds"] == 0 for row in report["dependencies"])
+    assert "external" not in json.dumps(report)
+
+
+@supported
+def test_reused_frames_reset_child_clocks_and_parent_on_a_later_exception(monkeypatch):
+    def outer():
+        pass
+
+    def leaf():
+        pass
+
+    with observe_calls({"outer": outer, "leaf": leaf}, track_dependencies=True) as scope:
+        with monkeypatch.context() as patch:
+            wall = iter((1, 5, 12, 16, 20, 26, 30, 40))
+            cpu = iter((1, 2, 4, 9, 11, 14, 18, 23))
+            patch.setattr("time.perf_counter_ns", lambda: next(wall))
+            patch.setattr("time.thread_time_ns", lambda: next(cpu))
+            scope._start(outer.__code__, 0)
+            scope._start(leaf.__code__, 0)
+            scope._finish_python(leaf.__code__, 0, None, outcome="returns")
+            scope._finish_python(outer.__code__, 0, None, outcome="returns")
+            scope._start(outer.__code__, 0)
+            scope._finish_python(outer.__code__, 0, None, outcome="unwinds")
+            scope._start(leaf.__code__, 0)
+            scope._finish_python(leaf.__code__, 0, None, outcome="returns")
+    report = scope.report()
+    assert report["status"] == "observed"
+    targets = report["threads"][0]["targets"]
+    assert targets["outer"]["inclusive_wall_ns"] == 21
+    assert targets["outer"]["selected_exclusive_wall_ns"] == 14
+    assert targets["outer"]["selected_exclusive_thread_cpu_ns"] == 9
+    assert targets["leaf"]["selected_exclusive_wall_ns"] == 17
+    assert targets["leaf"]["selected_exclusive_thread_cpu_ns"] == 7
+    assert _edges(report)[None, "outer"]["unwinds"] == 1
+    assert _edges(report)[None, "leaf"]["inclusive_wall_ns"] == 10
+
+
+@supported
 def test_dependencies_use_the_nearest_selected_parent_and_exact_clocks(monkeypatch):
     def outer():
         pass

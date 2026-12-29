@@ -82,11 +82,6 @@ class _CallDiscovery(_CallMonitor):
             events.PY_UNWIND: self._unwind_event,
         }
 
-    def _callback_failed(self):
-        self._callback_errors += 1
-        self._errors += 1
-        self._running = False
-
     def _start_callback(self):
         # Cache package membership only for this registration. A code object
         # can run with different globals, so check its actual module every time.

@@ -49,22 +49,24 @@ class _Target:
     native: bool = False
 
 
-@dataclass
+@dataclass(slots=True)
 class _Frame:
-    key: tuple
-    target: int | None
+    key: int | tuple = 0
+    target: int | None = None
+    parent: _Frame | None = None
     wall: int = 0
     cpu: int = 0
     child_wall: int = 0
     child_cpu: int = 0
 
 
-@dataclass
+@dataclass(slots=True)
 class _Thread:
     ident: int
     native_id: int
     rows: dict = field(default_factory=dict)
     stack: list = field(default_factory=list)
+    frames: list[_Frame] = field(default_factory=list)
     pending: tuple | None = None
     overflow: int = 0
 
@@ -156,10 +158,13 @@ class _CallMonitor:
         self._registered = []
 
     def _state(self):
-        if not self._running or (
-            self.threads == "current" and threading.get_ident() != self._owner
-        ):
+        if not self._running:
             return None
+        if self.threads == "current":
+            if threading.get_ident() != self._owner:
+                return None
+            if self._states:
+                return self._states[0]
         state = getattr(self._local, "state", None)
         if state is None:
             if len(self._states) >= self._max_threads:
@@ -171,18 +176,25 @@ class _CallMonitor:
         return state
 
     def _begin(self, state, key, index):
-        if (
-            self._events >= self._max_events
-            or state.overflow
-            or len(state.stack) >= self._max_depth
-        ):
+        depth = len(state.stack)
+        if self._events >= self._max_events or state.overflow or depth >= self._max_depth:
             state.overflow += 1
             self._dropped += 1
             return
         self._events += 1
-        wall = time.perf_counter_ns() if self.mode == "timings" else 0
-        cpu = time.thread_time_ns() if self.mode == "timings" else 0
-        state.stack.append(_Frame(key, index, wall, cpu))
+        # Reuse one slot per observed depth. Slots hold only monitor data.
+        if depth == len(state.frames):
+            state.frames.append(_Frame())
+        frame = state.frames[depth]
+        frame.key, frame.target = key, index
+        parent = state.stack[-1] if depth else None
+        # An unselected callable alias passes through its selected ancestor.
+        frame.parent = parent.parent if parent is not None and parent.target is None else parent
+        if self.mode == "timings":
+            frame.child_wall = frame.child_cpu = 0
+            frame.wall = time.perf_counter_ns()
+            frame.cpu = time.thread_time_ns()
+        state.stack.append(frame)
         if index is not None:
             row = state.rows.get(index)
             if row is None:
@@ -220,17 +232,12 @@ class _CallMonitor:
         elif self._dependencies is None:
             return
 
-        # Unselected aliases are transparent to both clocks and ancestry.
-        ancestor = None
-        for parent in reversed(state.stack):
-            if parent.target is not None:
-                ancestor = parent.target
-                if wall is not None:
-                    parent.child_wall += wall
-                    parent.child_cpu += cpu
-                break
+        parent = frame.parent
+        if parent is not None and wall is not None:
+            parent.child_wall += wall
+            parent.child_cpu += cpu
         if self._dependencies is not None:
-            pair = (ancestor, frame.target)
+            pair = (parent.target if parent is not None else None, frame.target)
             edge = self._dependencies.get(pair)
             if edge is None:
                 edge = self._dependencies[pair] = {
@@ -245,6 +252,11 @@ class _CallMonitor:
                 edge["inclusive_wall_ns"] += wall
                 edge["inclusive_thread_cpu_ns"] += cpu
 
+    def _callback_failed(self):
+        self._errors += 1
+        self._callback_errors += 1
+        self._running = False
+
     def _dispatch(self, operation, *args, **kwargs):
         with self._lock:
             if not self._running:
@@ -253,9 +265,7 @@ class _CallMonitor:
             try:
                 operation(*args, **kwargs)
             except Exception:
-                self._errors += 1
-                self._callback_errors += 1
-                self._running = False
+                self._callback_failed()
 
     def _call(self, code, offset, function, arg0):
         native = [i for i in self._native if self._targets[i].code is code]
@@ -286,25 +296,43 @@ class _CallMonitor:
             ):
                 self._begin(state, ("native", id(code), offset), index)
 
-    def _start(self, code, offset):
-        state = self._state()
-        if state is None:
-            return
-        index = self._python.get(id(code))
-        if self.identity == "callable":
-            if state.pending is None or state.pending[0] is not code:
-                self._unknown_entries += 1
-                index = None
-            else:
-                index = state.pending[1]
-            state.pending = None
-        self._begin(state, ("python", id(code)), index)
+    def _python_event(self, code, outcome):
+        # Only PY_UNWIND is global. Count all delivered callbacks, including
+        # unrelated unwinds, without allocating a thread state for those.
+        with self._lock:
+            if not self._running:
+                return
+            self._callbacks += 1
+            try:
+                key = id(code)
+                index = self._python.get(key)
+                if index is None:
+                    return
+                state = self._state()
+                if state is None:
+                    return
+                if outcome is not None:
+                    self._end(state, key, outcome)
+                    return
+                if self.identity == "callable":
+                    if state.pending is None or state.pending[0] is not code:
+                        self._unknown_entries += 1
+                        index = None
+                    else:
+                        index = state.pending[1]
+                    state.pending = None
+                self._begin(state, key, index)
+            except Exception:
+                self._callback_failed()
 
-    def _finish_python(self, code, offset, value, *, outcome):
-        if id(code) in self._codes:
-            state = self._state()
-            if state is not None:
-                self._end(state, ("python", id(code)), outcome)
+    def _start(self, code, offset):
+        self._python_event(code, None)
+
+    def _finish_python(self, code, offset, value, *, outcome="returns"):
+        self._python_event(code, outcome)
+
+    def _unwind_event(self, code, offset, exception):
+        self._python_event(code, "unwinds")
 
     def _finish_native(self, code, offset, function, arg0, *, outcome):
         if any(
@@ -317,14 +345,11 @@ class _CallMonitor:
             if state is not None:
                 self._end(state, ("native", id(code), offset), outcome)
 
-    def _start_event(self, code, offset):
-        self._dispatch(self._start, code, offset)
-
     def _python_callbacks(self, events):
         return {
-            events.PY_START: self._start_event,
-            events.PY_RETURN: lambda *a: self._dispatch(self._finish_python, *a, outcome="returns"),
-            events.PY_UNWIND: lambda *a: self._dispatch(self._finish_python, *a, outcome="unwinds"),
+            events.PY_START: self._start,
+            events.PY_RETURN: self._finish_python,
+            events.PY_UNWIND: self._unwind_event,
         }
 
     def __enter__(self):
@@ -448,6 +473,7 @@ class _CallMonitor:
             for state in self._states:
                 self._incomplete += len(state.stack) + state.overflow
                 state.stack.clear()
+                state.frames.clear()
                 state.pending = None
             self._targets.clear()
             if self._released:

@@ -261,16 +261,15 @@ def test_event_replay_has_known_inclusive_and_selected_exclusive_clocks(monkeypa
             cpu = iter((0, 5, 15, 25))
             patch.setattr("smonitor._call_observation.time.perf_counter_ns", lambda: next(wall))
             patch.setattr("smonitor._call_observation.time.thread_time_ns", lambda: next(cpu))
-            observation._dispatch(observation._start, outer.__code__, 0)
-            observation._dispatch(observation._start, inner.__code__, 0)
-            observation._dispatch(
-                observation._finish_python, inner.__code__, 0, None, outcome="returns"
-            )
-            observation._dispatch(
-                observation._finish_python, outer.__code__, 0, None, outcome="unwinds"
-            )
+            events = sys.monitoring.events
+            handlers = observation._python_callbacks(events)
+            handlers[events.PY_START](outer.__code__, 0)
+            handlers[events.PY_START](inner.__code__, 0)
+            handlers[events.PY_RETURN](inner.__code__, 0, None)
+            handlers[events.PY_UNWIND](outer.__code__, 0, None)
     report = observation.report()
     assert report["status"] == "observed"
+    assert report["callbacks"] == 4
     outer_row, inner_row = rows(report, "outer")[0], rows(report, "inner")[0]
     assert outer_row["inclusive_wall_ns"] == 50
     assert outer_row["selected_exclusive_wall_ns"] == 30
