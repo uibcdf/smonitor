@@ -1,9 +1,82 @@
+import threading
 import warnings
 
 import pytest
 
 import smonitor
 from smonitor.handlers.memory import MemoryHandler
+
+
+def test_event_retention_failure_preserves_delivery_and_history():
+    delivered = []
+
+    class Sink:
+        def handle(self, event, *, profile):
+            delivered.append(event["code"])
+
+    manager = smonitor.configure(handlers=[Sink()], event_buffer_size=1)
+    manager.emit("WARNING", "first", code="FIRST")
+    opaque = threading.Lock()
+    event = manager.emit("ERROR", "synthetic", code="BAD", extra={"value": opaque})
+    assert event["extra"]["value"] is opaque
+    assert delivered == ["FIRST", "BAD"]
+    assert [row["code"] for row in manager.recent_events()] == ["FIRST"]
+    report = smonitor.collect_bundle()["report"]
+    assert report["event_retention_failures"] == 1
+    assert report["handler_errors_total"] == 0
+    assert report["errors_total"] == 1
+    assert report["events_buffered"] == 1
+    manager.emit("WARNING", "after", code="AFTER")
+    assert manager.report()["events_by_code"] == {"AFTER": 1}
+
+
+def test_failed_copy_never_replaces_an_application_exception_or_exposes_its_payload():
+    class Opaque:
+        def __deepcopy__(self, memo):
+            raise RuntimeError("private-copy-error")
+
+        def __str__(self):
+            raise AssertionError("no string fallback")
+
+    manager = smonitor.configure(handlers=[], event_buffer_size=2)
+    failure = ValueError("original")
+    with pytest.raises(ValueError) as caught:
+        try:
+            raise failure
+        finally:
+            manager.emit("ERROR", "demo", extra={"opaque": Opaque()})
+    assert caught.value is failure
+    assert "private-copy-error" not in str(manager.report())
+    assert manager.report()["event_retention_failures"] == 1
+
+
+def test_retention_skips_disabled_buffer_and_propagates_interrupts():
+    class Interrupt:
+        def __deepcopy__(self, memo):
+            raise KeyboardInterrupt
+
+    manager = smonitor.configure(handlers=[], event_buffer_size=0)
+    manager.emit("WARNING", "demo", extra={"opaque": Interrupt()})
+    manager.configure(event_buffer_size=1)
+    with pytest.raises(KeyboardInterrupt):
+        manager.emit("WARNING", "demo", extra={"opaque": Interrupt()})
+    assert "event_retention_failures" not in manager.report()
+
+
+def test_cleared_buffer_ignores_a_stale_failed_copy():
+    manager = smonitor.configure(handlers=[], event_buffer_size=2)
+
+    class ClearDuringCopy:
+        def __deepcopy__(self, memo):
+            manager.configure(event_buffer_size=0)
+            manager.configure(event_buffer_size=1)
+            manager.emit("WARNING", "new", code="FRESH")
+            raise TypeError
+
+    manager.emit("WARNING", "old", extra={"value": ClearDuringCopy()})
+    report = manager.report()
+    assert report["events_by_code"] == {"FRESH": 1}
+    assert "event_retention_failures" not in report
 
 
 @pytest.mark.parametrize("fail", [False, True])

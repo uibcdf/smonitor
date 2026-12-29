@@ -277,12 +277,19 @@ def _guidance_section(rules, heading, section_id):
     )
 
 
-def _run_sections(run, prefix=""):
+def _event_metrics(report):
     metrics = (
-        ("Warnings", _count(run.report.get("warnings_total"))),
-        ("Errors", _count(run.report.get("errors_total"))),
-        ("Retained events", _count(run.report.get("events_buffered"))),
+        ("Warnings", _count(report.get("warnings_total"))),
+        ("Errors", _count(report.get("errors_total"))),
+        ("Retained events", _count(report.get("events_buffered"))),
     )
+    if failures := _count(report.get("event_retention_failures")):
+        metrics += (("Event retention failures", failures),)
+    return metrics
+
+
+def _run_sections(run, prefix=""):
+    metrics = _event_metrics(run.report)
     heading = "h3" if prefix else "h2"
     if run.shared:
         codes_id = prefix + "shared-codes"

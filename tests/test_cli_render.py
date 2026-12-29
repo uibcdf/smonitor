@@ -670,6 +670,21 @@ def _run_history(monkeypatch, directory, reference, output, *options):
     return cli.main()
 
 
+def test_sentinel_distinguishes_failed_retention_from_empty_history(tmp_path, monkeypatch):
+    from threading import Lock
+
+    manager = smonitor.configure(handlers=[], event_buffer_size=2)
+    manager.emit("WARNING", "demo", extra={"value": Lock()})
+    reports = tmp_path / "reports"
+    write_bundle(reports / "example")
+    output = tmp_path / "history"
+    assert _run_history(monkeypatch, reports, "example", output) == 0
+    for filename in ("index.html", "run-1.html"):
+        page = (output / filename).read_text(encoding="utf-8")
+        assert "<dt>Event retention failures</dt><dd>1</dd>" in page
+        assert "<dt>Retained events</dt><dd>0</dd>" in page
+
+
 def test_history_links_reference_regression_and_correction(tmp_path, monkeypatch, capsys):
     reports = tmp_path / "reports"
     snapshots = (

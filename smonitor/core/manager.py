@@ -1261,9 +1261,20 @@ class Manager:
             generation = self._event_buffer_generation
 
         # Copy outside the lock because event payloads can define copy hooks.
-        retained = deepcopy(event)
+        try:
+            retained = deepcopy(event)
+        except Exception:
+            # Delivery has already happened. Do not retry, keep a live
+            # payload reference, or emit another event from this failure.
+            retained = None
         with self._event_buffer_lock:
-            if generation == self._event_buffer_generation:
+            if generation != self._event_buffer_generation:
+                return
+            if retained is None:
+                self._counts["event_retention_failures"] = (
+                    self._counts.get("event_retention_failures", 0) + 1
+                )
+            else:
                 self._event_buffer.append(retained)
 
     def _resize_event_buffer(self, size: int) -> None:

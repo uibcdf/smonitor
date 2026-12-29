@@ -20,7 +20,7 @@ from ._html_history import (
     _format_samples,
 )
 from ._html_report import (
-    _count,
+    _event_metrics,
     _html,
     _page,
     _retained_codes,
@@ -438,12 +438,7 @@ def _summarize_run(report, exported_at, code_counts, shared, provenance, *, prof
     profiling = (
         "Available" if any(_p95(timing) is not None for timing in timings.values()) else None
     )
-    facts = (
-        ("Warnings", _count(report.get("warnings_total"))),
-        ("Errors", _count(report.get("errors_total"))),
-        ("Retained events", _count(report.get("events_buffered"))),
-        ("Profiling", profiling),
-    )
+    facts = _event_metrics(report) + (("Profiling", profiling),)
     if omitted := _omitted_timing_records(report):
         facts += (("Omitted timing records", omitted),)
     metadata = dict(provenance)

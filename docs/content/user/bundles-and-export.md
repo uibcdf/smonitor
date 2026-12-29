@@ -409,6 +409,13 @@ time. Raising it later starts with an empty buffer. Bundle event summaries
 and rows share one snapshot of retained events. The time and count filters
 select rows from that snapshot.
 
+Some diagnostic values, such as thread locks, cannot be copied into the
+buffer. A failed copy leaves previous rows intact and delivery continues.
+The report includes `event_retention_failures` when the manager has seen
+such failures. Sentinel displays this count in the rich report and history.
+The count excludes ordinary evictions and events sent while buffering was
+off. Use simple, copyable metadata when you need a retained event.
+
 ## Narrow identity bundle for strict consumers
 
 `collect_identity_bundle()` and `export_identity_bundle()` are opt-in,
