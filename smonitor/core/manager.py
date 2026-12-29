@@ -44,6 +44,7 @@ from .identifiers import new_identifier
 from .levels import _level_value
 from .observation import _current_observation
 from .runtime import set_signals_enabled
+from .snapshots import detach_report, snapshot
 
 _DuplicateKey = tuple[str, str, str, str | None]
 _PendingSummary = tuple[Dict[str, Any], Dict[str, Any]]
@@ -195,7 +196,15 @@ def _is_silenced_source(source: Optional[str], prefixes: Iterable[str]) -> bool:
 
 
 def _serialize_timeline(entries: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    return [{**entry, "timestamp": entry["timestamp"].isoformat()} for entry in entries]
+    rows = []
+    for entry in entries:
+        row = {**entry, "timestamp": entry["timestamp"].isoformat()}
+        if "tags" in entry:
+            row["tags"] = snapshot(entry["tags"])
+        if "meta" in entry:
+            row["meta"] = snapshot(entry["meta"])
+        rows.append(row)
+    return rows
 
 
 @dataclass(frozen=True)
@@ -805,6 +814,9 @@ class Manager:
         )
 
     def flush_duplicate_summaries(self) -> List[Dict[str, Any]]:
+        return snapshot(self._flush_duplicate_summaries())
+
+    def _flush_duplicate_summaries(self) -> List[Dict[str, Any]]:
         finalized: list[_PendingSummary] = []
         with self._duplicate_lock:
             for state in self._duplicate_state.values():
@@ -908,6 +920,9 @@ class Manager:
             )
 
     def flush_coalesced_warnings(self) -> List[Dict[str, Any]]:
+        return snapshot(self._flush_coalesced_warnings())
+
+    def _flush_coalesced_warnings(self) -> List[Dict[str, Any]]:
         with self._warning_coalesce_lock:
             if not self._warning_coalesce_state:
                 return []
@@ -1262,7 +1277,7 @@ class Manager:
 
         # Copy outside the lock because event payloads can define copy hooks.
         try:
-            retained = deepcopy(event)
+            retained = snapshot(event, strict=True)
         except Exception:
             # Delivery has already happened. Do not retry, keep a live
             # payload reference, or emit another event from this failure.
@@ -1289,16 +1304,23 @@ class Manager:
             self._event_buffer = deque(self._event_buffer, maxlen=size)
 
     def recent_events(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Return detached events, copying only the requested window outside the lock."""
+        events, _ = self._retained_event_window(limit)
+        return snapshot(events)
+
+    def _retained_event_window(
+        self, limit: Optional[int] = None
+    ) -> tuple[List[Dict[str, Any]], int]:
+        """Borrow read-only rows and their pre-limit count from one buffer snapshot."""
         if limit is not None:
-            if limit <= 0:
-                return []
-            limit = index(limit)
+            limit = 0 if limit <= 0 else index(limit)
         with self._event_buffer_lock:
-            if limit is None or limit >= len(self._event_buffer):
-                return list(self._event_buffer)
+            count = len(self._event_buffer)
+            if limit is None or limit >= count:
+                return list(self._event_buffer), count
             events = list(islice(reversed(self._event_buffer), limit))
         events.reverse()
-        return events
+        return events, count
 
     def _timeline_for_export(self) -> List[Dict[str, Any]]:
         with self._profiling_lock:
@@ -1307,12 +1329,12 @@ class Manager:
 
     def report(self) -> Dict[str, Any]:
         report, _ = self._report_and_events()
-        return report
+        return detach_report(report)
 
     def _report_and_events(self) -> tuple[Dict[str, Any], List[Dict[str, Any]]]:
         from .reporting import group_timings, most_expensive, summarize_events, top_items
 
-        retained_events = self.recent_events()
+        retained_events, _ = self._retained_event_window()
         timings_summary = {}
         with self._profiling_lock:
             for key, series in self._timings.items():

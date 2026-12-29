@@ -97,7 +97,8 @@ def test_identity_bundle_discards_corrupted_identity_fields():
         capture_exceptions=False,
     )
     smonitor.emit("INFO", "ordinary", code="T-W001")
-    retained = manager.recent_events()[0]
+    # Inject corrupt storage directly. Public snapshots no longer mutate it.
+    retained = manager._event_buffer[0]
     retained["level"] = "PRIVATE-LEVEL"
     retained["fingerprint"] = "PRIVATE-FINGERPRINT"
     retained["code"] = "PRIVATE-CODE"

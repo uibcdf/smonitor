@@ -16,6 +16,7 @@ from smonitor._diagnostics import CODES as INTERNAL_CODES
 from smonitor._diagnostics import AtomicBundleError, BundleComparisonError
 from smonitor.config import load_project_config
 from smonitor.core.manager import _DEFERRED_SUMMARY_CODES, get_manager
+from smonitor.core.snapshots import detach_report, snapshot
 
 _IDENTITY_BUNDLE_SCHEMA_PREFIX = "smonitor.identity-bundle"
 _IDENTITY_BUNDLE_SCHEMA = f"{_IDENTITY_BUNDLE_SCHEMA_PREFIX}@1"
@@ -441,8 +442,9 @@ def collect_bundle(
     import platform
 
     manager = get_manager()
-    manager.flush_coalesced_warnings()
-    manager.flush_duplicate_summaries()
+    # Flush without copying discarded return values before redaction.
+    manager._flush_coalesced_warnings()
+    manager._flush_duplicate_summaries()
     cfg = asdict(manager.config)
     report, retained_events = manager._report_and_events()
     since_dt = _parse_since(since)
@@ -465,7 +467,7 @@ def collect_bundle(
             if evt_dt and evt_dt >= since_dt:
                 filtered.append(event)
         events = filtered
-    if include_events:
+    if include_events and (drop_extra or drop_context or fields):
         events = [
             _sanitize_event(
                 event,
@@ -475,6 +477,10 @@ def collect_bundle(
             )
             for event in events
         ]
+    # Select and redact first. Copy a shared incident payload only once.
+    memo = {}
+    detach_report(report, memo)
+    events = snapshot(events, memo)
     data = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "smonitor_version": getattr(smonitor, "__version__", "0.0.0+unknown"),
@@ -491,12 +497,12 @@ def collect_bundle(
         "runtime": manager.get_runtime_identifiers(),
         "config": cfg,
         "policy": {
-            "routes": manager._policy.get_routes(),
+            "routes": snapshot(manager._policy.get_routes()),
             "filters": manager._policy.get_filters(),
         },
-        "codes": manager.get_codes(),
+        "codes": snapshot(manager.get_codes()),
         "internal_codes": deepcopy(INTERNAL_CODES),
-        "signals": manager.get_signals(),
+        "signals": snapshot(manager.get_signals()),
         "providers": {
             identity: {
                 "package_root": record["package_root"],
@@ -534,7 +540,7 @@ def collect_bundle(
         },
     }
     if project_config is not None:
-        data["project_config"] = project_config
+        data["project_config"] = snapshot(project_config)
     return data
 
 
@@ -565,15 +571,19 @@ def collect_identity_bundle(
         raise ValueError(INTERNAL_CODES["SMONITOR-BUNDLE-SELECTION-INVALID"]["message"])
 
     approved = set(codes)
-    retained = get_manager().recent_events()
-    if correlation_id is not None:
+    limit = min(max_events, _IDENTITY_BUNDLE_MAX_EVENTS)
+    manager = get_manager()
+    if correlation_id is None:
+        selected, retained_count = manager._retained_event_window(limit)
+    else:
+        retained, _ = manager._retained_event_window()
         retained = [
             event
             for event in retained
             if type(event_id := event.get("correlation_id")) is str and event_id == correlation_id
         ]
-    limit = min(max_events, _IDENTITY_BUNDLE_MAX_EVENTS)
-    selected = retained[-limit:] if limit else []
+        retained_count = len(retained)
+        selected = retained[-limit:] if limit else []
     events = []
     for event in selected:
         level = event.get("level")
@@ -592,10 +602,10 @@ def collect_identity_bundle(
         )
 
     coverage: Dict[str, Any] = {
-        "retained_events": len(retained),
+        "retained_events": retained_count,
         "selected_events": len(events),
         "limit": limit,
-        "omitted_before_selection": len(retained) - len(events),
+        "omitted_before_selection": retained_count - len(events),
         "codes_omitted": sum(event["code"] is None for event in events),
         "history_complete": False,
         "pending_summaries_flushed": False,

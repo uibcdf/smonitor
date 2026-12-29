@@ -416,6 +416,13 @@ such failures. Sentinel displays this count in the rich report and history.
 The count excludes ordinary evictions and events sent while buffering was
 off. Use simple, copyable metadata when you need a retained event.
 
+You can annotate the event rows returned by `manager.recent_events()`,
+`smonitor.report()` and `smonitor.collect_bundle()` without changing
+later reports. Custom values should support Python's deep-copy protocol.
+If a stored value refuses a later copy, SMonitor masks that value with
+`***` in the returned snapshot. Use `manager.recent_events(limit=10)`
+to copy only the last ten rows.
+
 ## Narrow identity bundle for strict consumers
 
 `collect_identity_bundle()` and `export_identity_bundle()` are opt-in,
