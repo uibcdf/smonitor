@@ -17,10 +17,6 @@ The table below is generated from front matter by
 
 <!-- generated: devguide_index -->
 
-| entry | status | issue | summary |
-| --- | --- | --- | --- |
-| [`bundle_event_projections.md`](bundle_event_projections.md) | `active` | [MolI/smonitor#52](https://git.uibcdf.org/MolI/smonitor/issues/52) | Honor event-field redactions in bundle counts, rankings and recurrent incidents |
-| [`detached_event_snapshots.md`](detached_event_snapshots.md) | `active` | [MolI/smonitor#54](https://git.uibcdf.org/MolI/smonitor/issues/54) | Detach diagnostic snapshots from mutable retained history |
-| [`retention_copy_failures.md`](retention_copy_failures.md) | `active` | [MolI/smonitor#53](https://git.uibcdf.org/MolI/smonitor/issues/53) | Keep failed event retention from interrupting diagnostic delivery |
+_No entries._
 
 <!-- /generated -->

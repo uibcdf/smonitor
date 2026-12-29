@@ -13,6 +13,8 @@ to qualify the exact revision. Record partial checks separately.
 | Routed identity | `6e9a778` for MolI/smonitor#50 | The JSON stream, buffer and report group a transformed event with the equivalent direct event. |
 | Operation receipts | `dc266fc` for MolI/smonitor#46 | Interleaved calls keep their own receipts and handler changes preserve observation. Track [consumer checks](https://git.uibcdf.org/MolI/MolSysSuite/issues/159) independently. |
 | Report cost | `284ee10` | Reproduce the [report measurement](#report-measurement) and check ranking ties, bounded recent lists and bundle consistency. |
+| Structured redactions | `a78e7ee`, `fc6ba32` for MolI/smonitor#52 | Search fresh file and directory exports for synthetic labels and compare captures with different omissions. |
+| Retained history | `e8b7904`, `75b595f` for MolI/smonitor#53–54 | Preserve delivery and old rows on copy failure. Edit a snapshot during another write and verify later evidence. See [retention and read cost](#retention-and-read-cost). |
 | Sentinel | [Session audit](#molsysmt-session-audit) | Record the exact software revisions, output agreement and evidence gaps. A second maintainer must record an independent replay before closing the adoption check. |
 
 ### Report measurement
@@ -35,6 +37,36 @@ following ranges. These are observations from a shared host.
 Small reports allocate slightly more. At 3,000 events, bounded incident
 lists and ranking reduce the measured peak by about 40%. The retained
 frequency maps still grow with the number of distinct keys.
+
+### Retention and read cost
+
+Run `PYTHONPATH="$PWD" python -B benchmarks/event_cost.py` and the report
+measurement above in separate fresh processes. Use the same scripts for
+both revisions, setting `PYTHONPATH` to each source tree. On Linux with
+Python 3.14.10, two measurements per revision in base, candidate, candidate,
+base order gave these ranges of median process CPU time in microseconds.
+The warning includes nested metadata. The nested case adds three
+`@signal` frames. The buffer holds 3,000 events. No handler writes output.
+
+| Operation | `0f3f888` µs | `75b595f` µs |
+| --- | ---: | ---: |
+| Silenced source | 1.79–1.80 | 1.77 |
+| Below threshold | 18.98–23.28 | 20.20–20.32 |
+| Warning without retention | 22.71–25.95 | 22.91–24.13 |
+| Warning with retention | 45.44–48.05 | 34.09–34.95 |
+| Nested warning without retention | 45.63–50.11 | 45.29–46.75 |
+| Nested warning with retention | 89.34–92.95 | 68.67–69.68 |
+| Latest nested event | 0.86–0.87 | 12.86–12.95 |
+| Latest approved identity fields, no correlation filter | 40.31–40.99 | 7.51–7.56 |
+| Report, 50 distinct actionable errors | 168–186 | 225–245 |
+| Report, 3,000 distinct actionable errors | 8,298–8,568 | 8,303–9,118 |
+
+Returning a detached nested event and copying incident rows costs extra
+CPU. The small report's peak traced allocation rose from 13,288 to 18,704
+bytes. The 3,000-event report peaked at 598,352 bytes on both revisions.
+Use a bounded read when possible. Identity selection without a correlation
+filter reads only the requested tail and the count. Correlation filtering
+still scans the retained window. The timings are local observations.
 
 ### Independent Sentinel replay
 

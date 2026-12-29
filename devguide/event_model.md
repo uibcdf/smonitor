@@ -70,6 +70,20 @@ see admitted catalog diagnostics before delivery callbacks. A policy filter
 can suppress delivery while the report buffer and pytest bridge still see
 the event. Handlers may apply further presentation rules.
 
+## Retention and snapshots
+
+Retention runs after delivery. A failed copy leaves the last good events
+in place. The manager counts failures without recording the exception text
+or retrying through the diagnostic system. Clearing the buffer invalidates
+copies in flight. Resizing a nonempty buffer preserves its newest rows.
+
+Read-only projections can borrow a window of references internally. Read
+the pre-limit count and selected rows under the same lock. Copy user
+payloads outside that lock. Public reports detach their bounded incident
+rows. Rich bundles apply [structured redactions](../docs/content/user/bundles-and-export.md#privacy-controls)
+before copying selected payloads. Identity-only collection reads just the
+allowed fields and applies an optional correlation selector before its limit.
+
 ## Backward Compatibility
 - If context data is not available, `context` may be `None`.
 - Handlers should not assume `extra` exists.

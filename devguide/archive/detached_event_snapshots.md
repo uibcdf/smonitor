@@ -1,13 +1,13 @@
 ---
 summary: Detach diagnostic snapshots from mutable retained history
 issue: MolI/smonitor#54
-status: active
+status: resolved
 opened: 2026-12-28
-closed:
+closed: 2026-12-28
 severity: medium
 verification: reproduced
 area: [core, bundle, reporting]
-guard:
+guard: tests/test_event_snapshots.py::test_public_snapshots_do_not_rewrite_history
 normative:
 blocked_by: []
 supersedes: []
@@ -52,3 +52,15 @@ previously computed fingerprints, even for an unrelated reader.
 
 The input is copied on retention. The alias is introduced on read, even
 without a handler or a custom payload.
+
+## Resolution
+
+Commit `75b595f` selects a private window under the buffer lock. Readers
+detach the rows that survive projection and redaction outside that lock.
+The guard edits direct history, incident rows, rich event rows and
+summary-only triage, then rereads the counts, fingerprints and nested data.
+Separate cases cover concurrent writes, cyclic payloads, custom copy hooks,
+flushed summaries, timeline metadata, routes and catalogs. The corrupted
+identity test now injects malformed storage directly so it continues to
+exercise the identity validator. See the [timing comparison](../implementation_plan.md#retention-and-read-cost)
+for the cost of returning copies.

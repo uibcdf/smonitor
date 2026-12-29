@@ -109,14 +109,18 @@ Return a session report.
 summary = smonitor.report()
 ```
 
-### compare_bundles(current_path, previous_path)
-Compare two exported bundles and return a reproducible delta focused on fingerprints, codes, and slow-signal activity.
+Session totals include `calls_total`, `warnings_total` and `errors_total`.
+The optional `event_retention_failures` counts failed attempts to copy an
+event into enabled history. `events_buffered` and event breakdowns describe
+the retained window. Incident rows, `manager.recent_events(limit)` and
+collected bundles can be edited without writing back into retained history.
 
-Expected keys
-- `calls_total`
-- `warnings_total`
-- `errors_total`
-- `peak_memory` (optional)
+### compare_bundles(current_path, previous_path)
+Rich-bundle comparisons report code and fingerprint deltas and a
+`slow_signal_delta`. When either input redacts a code or fingerprint,
+`redacted_fields` names the unavailable dimensions and the corresponding
+results are empty. Identity-only comparisons have a separate schema and
+include the selection coverage from each input.
 
 ## 2) Decorators
 

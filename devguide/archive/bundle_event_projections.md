@@ -1,13 +1,13 @@
 ---
 summary: Honor event-field redactions in bundle counts, rankings and recurrent incidents
 issue: MolI/smonitor#52
-status: active
+status: resolved
 opened: 2026-12-28
-closed:
+closed: 2026-12-28
 severity: high
 verification: reproduced
 area: [bundle, privacy]
-guard:
+guard: tests/test_bundle_projections.py::test_redacted_event_labels_are_absent_from_raw_exports
 normative:
 blocked_by: []
 supersedes: []
@@ -54,3 +54,14 @@ omitted label in an aggregate or a comparison.
 
 The directory event stream masks the source. Both the single-file and
 directory metadata retain it. No catalog registration is required.
+
+## Resolution
+
+Commits `a78e7ee` and `fc6ba32` remove grouped keys and rankings for the
+selected fields, mask copied labels in deferred events and slow-signal tags,
+and treat a hidden comparison dimension as unavailable on both sides.
+The guard scans all files of a fresh export for the original labels, with
+and without event rows. It verifies retained totals, unaffected fingerprint
+counts and the unchanged live report. Other cases cover older bundles and
+both comparison directions. The [user guide](../../docs/content/user/bundles-and-export.md#privacy-controls)
+describes the separate review needed for catalogs and free text.

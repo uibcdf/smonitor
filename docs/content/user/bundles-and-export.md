@@ -352,6 +352,8 @@ identical capture, and increment it at the next workflow checkpoint.
 - `--redact` replaces a dotted dictionary field such as `extra.session.user`
   with `***`. It also covers copies in human and incident summaries and
   corresponding fields in coalesced, duplicate, and slow-signal summaries.
+  For slow signals, selecting `tags` or `extra.signal_tags` masks both copies
+  in the event. Use `--drop-context` to omit separate frame metadata.
 
 These controls apply to incidents in `report` and `triage` even with
 `--no-events`. Redacting `source`, `category`, `code`, `fingerprint` or

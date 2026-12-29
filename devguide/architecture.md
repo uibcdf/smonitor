@@ -21,6 +21,7 @@ smonitor/
     capture.py      # Permissions and approved metadata per context
     observation.py  # Selected catalog receipts per operation
     reporting.py    # Event and timing summaries
+    snapshots.py    # Copy retained payloads and detach selected public rows
     levels.py       # Shared severity ordering
     decorator.py    # @signal decorator
     context.py      # Context stack + breadcrumb metadata
