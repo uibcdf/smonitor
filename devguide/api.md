@@ -103,13 +103,19 @@ withholds the selection. Review the names before sharing any report.
 `smonitor.profiling.observe_calls` accepts `track_dependencies=True` to
 aggregate selected parents and targets and `workload_id` for a comparable
 scope. Both fields are optional. The default observation and regular
-signal and span collection retain their existing schemas.
+signal and span collection retain their existing schemas. The default
+`mode="timings"` records elapsed and thread CPU time per call. Select
+`"wall"`, `"cpu"` or `"counts"` to collect only elapsed time, only thread
+CPU time or neither. All modes count calls. Disabled per-call clocks are
+null on functions and dependencies in `smonitor.call-observation@1`.
 
 `smonitor.profiling.analyze_bottlenecks(observation, *, previous=None,
 metric=None, limit=10)` accepts closed observation reports or local JSON
 paths. This is an offline query. Its result uses
 `smonitor.bottlenecks@1`. Target rankings use selected-exclusive times.
-Dependency rankings use inclusive times. Check `status` before reading
+Dependency rankings use inclusive times. The first available metric in
+the order `wall`, `cpu`, `calls` is the default. Match the capture mode
+between observations. Check `status` before reading
 either ranking and use the independent workload output for correctness.
 [Collection example](../docs/content/developer/observation.md#find-repeated-work-in-sentinel)
 and [result semantics](../docs/content/user/audit-cli.md#find-bottlenecks-in-selected-calls).

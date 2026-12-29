@@ -16,8 +16,6 @@ The table below is generated from front matter by
 
 <!-- generated: devguide_index -->
 
-| entry | status | issue | summary |
-| --- | --- | --- | --- |
-| [`observation_clocks.md`](observation_clocks.md) | `active` | [MolI/smonitor#64](https://git.uibcdf.org/MolI/smonitor/issues/64) | Choose a single timing clock for focused observation in Sentinel |
+_No entries._
 
 <!-- /generated -->

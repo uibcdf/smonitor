@@ -63,10 +63,17 @@ smonitor bottlenecks after.json --previous before.json --metric cpu --out cpu.ht
 ```
 
 The command writes `smonitor.bottlenecks@1` JSON to stdout. Optional `--out`
-writes a new offline Sentinel page. The default metric is wall time for
-timed observations and call count for count-only observations. CPU time
-measures the observed thread. All clocks include monitoring overhead.
-Concurrent durations can overlap.
+writes a new offline Sentinel page. Without `--metric`, Sentinel uses the
+first available metric in the order `wall`, `cpu`, `calls`. CPU time measures
+the observed thread. All clocks include monitoring overhead. Concurrent
+durations can overlap.
+
+Choose [the capture mode](../developer/observation.md#choose-what-to-measure)
+in Python to reduce the cost of monitoring. The CLI can only rank recorded
+data. For example, requesting `--metric wall` for a CPU-only observation
+returns `insufficient_evidence` with reason `timings_unavailable` and empty
+rankings. Omit `--metric` to see the CPU measurements or select
+`--metric calls` to inspect frequency in any mode.
 
 For a single observation, start with the largest totals. In a comparison,
 start with the largest increases. `--limit` selects 1–64 rows per table

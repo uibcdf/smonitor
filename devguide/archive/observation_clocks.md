@@ -1,13 +1,13 @@
 ---
 summary: Choose a single timing clock for focused observation in Sentinel
 issue: MolI/smonitor#64
-status: active
+status: resolved
 opened: 2026-12-29
-closed:
-verification: inspected
+closed: 2026-12-29
+verification: reproduced
 area: [sentinel, profiling]
-guard:
-normative:
+guard: tests/test_call_dependencies.py::test_single_clock_observations_read_only_the_selected_clock
+normative: docs/content/developer/observation.md
 blocked_by: []
 supersedes: []
 ---
@@ -44,3 +44,18 @@ clock reads. A missing duration must remain distinguishable from a real
 measurement of zero nanoseconds.
 
 ## Resolution
+
+At `2e21cde` both new modes failed at construction with
+`SMONITOR-OBSERVATION-INVALID`. Commit `fb87b83` enables each clock
+independently. The guard makes any per-call read of the disabled clock
+fail. It supplies six exact ticks to the other clock and checks parent
+subtraction, a zero-duration root, null fields and both scope totals.
+Sentinel rejects inconsistent rows, preserves call ranking in every mode
+and returns `timings_unavailable` for an absent clock. Commit `b36fe49`
+suggests a matching focused mode on the discovery page.
+
+Commit `9af50aa` extends both benchmarks for the
+[measurement procedure](../implementation_plan.md#compare-observation-modes).
+The nested pair with dependency tracking took 8.41–8.45 µs of process
+CPU using elapsed time alone and 13.71–14.33 µs with both clocks. Track
+the separate MolSysMT control in [MolI/smonitor#51](https://git.uibcdf.org/MolI/smonitor/issues/51).

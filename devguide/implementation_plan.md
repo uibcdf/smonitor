@@ -21,7 +21,45 @@ to qualify the exact revision. Record partial checks separately.
 | Call discovery | `ab4f32d`, `ff05793` for MolI/smonitor#60 | Find late candidates, withhold partial rankings and [repeat the control using package names](#automatic-call-discovery). |
 | Discovery cost | `d5a2022` for MolI/smonitor#61 | [Compare both revisions](#discovery-cost) and verify counts, clock choice and recursive attribution. |
 | Focused observation | `88f71cf`, `9a99c97`, `2d103ce` for MolI/smonitor#62–63 | [Measure selected calls](#focused-observation-cost), check object identity and keep unrelated properties untouched. |
+| Selected clocks | `fb87b83`, `9af50aa`, `b36fe49` for MolI/smonitor#64 | [Compare modes](#compare-observation-modes) with fixed targets. Check missing clocks, valid zero durations, replay guidance and scientific results. |
 | Sentinel | [Session audit](#molsysmt-session-audit) | Record the exact software revisions, output agreement and evidence gaps. A second maintainer must record an independent replay before closing the adoption check. |
+
+### Compare observation modes
+
+Follow the [focused benchmark procedure](#focused-observation-cost) with
+the script from `9af50aa`. Two fresh interpreters per revision on Linux
+with Python 3.14.10 produced the following median process CPU costs per
+nested pair in microseconds. Both checkouts used dependency tracking.
+
+| Per-call clocks | `2e21cde` µs | `fb87b83` µs |
+| --- | ---: | ---: |
+| Neither | 6.89–7.03 | 6.82–6.90 |
+| Elapsed time | Unavailable | 8.41–8.45 |
+| Thread CPU time | Unavailable | 12.33–12.79 |
+| Both | 13.83–13.90 | 13.71–14.33 |
+
+These are local observations. To measure the effect on the
+[automatic contact control](#automatic-call-discovery), use a new private
+directory per process and keep the same software and scientific inputs.
+
+```bash
+python -B benchmarks/sentinel_molsysmt_bottlenecks.py "$trajectory" "$mode_dir" --discover --compare-modes
+```
+
+Each process discovers targets once. The control runs the repeated
+calculation three times per scope and checks every map and count against
+the reference. Ten orders balance each condition's position and immediate
+predecessor. The control verifies identical function and dependency counts
+and unwinds across all monitored scopes. It saves the last capture of each
+mode in `mode-*.json`. Check that the same functions were selected across
+processes. Compare the scientific digests to the explicit control.
+
+Read process CPU per analysis from `modes.json`. Each sample includes
+entry, exit and output checks. Scope construction, report export and
+ranking fall outside the interval. Estimate additional CPU by subtracting
+the unobserved mean (`plain`) from each monitored mean. Report total costs
+alongside any change in overhead. Keep the application output and the
+observer cost as separate checks.
 
 ### Focused observation cost
 

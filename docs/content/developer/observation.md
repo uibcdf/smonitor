@@ -33,7 +33,7 @@ scan.write_html("discovery.html")
 ranking = scan.report()
 if ranking["status"] == "available":
     print(ranking["functions"][0]["target"])
-    with observe_calls(scan.targets(), track_dependencies=True) as focused:
+    with observe_calls(scan.targets(), mode="counts", track_dependencies=True) as focused:
         repeated = calculate()
     assert repeated == original == 285
     result = analyze_bottlenecks(focused.report())
@@ -41,7 +41,9 @@ if ranking["status"] == "available":
 ```
 
 The first run finds ten calls to `square` and one to `calculate`. The second
-measures their relationship. You decide when it is safe to repeat an operation.
+counts the calls between them. For elapsed time, use `metric="wall"` in
+discovery and `mode="wall"` in the second run. For thread CPU time, set
+both options to `"cpu"`. You decide when it is safe to repeat an operation.
 SMonitor never runs it for you. Use the same selection across the runs you
 want to [compare](#find-repeated-work-in-sentinel). The discovery report itself
 is a guide to selection and cannot serve as a comparison baseline.
@@ -137,17 +139,34 @@ Selection meanings are explicit:
 - `threads="current"` restricts delivery to the entering thread.
   `threads="all"` includes current and future Python threads in this interpreter.
   Per-thread stacks keep recursive and nested selected calls independent.
-- `mode="counts"` records calls, returns and exception unwinds without selected
-  timing clocks, whose fields remain `None`. `mode="timings"` also reports inclusive and selected-exclusive
-  wall nanoseconds and thread CPU nanoseconds. Selected-exclusive subtracts
-  nested selected work on that same thread. Unselected nested work remains in
-  its enclosing selected duration. Inclusive nested durations overlap.
 
-`scope_process_cpu_ns` is measured once for the whole scope. It includes all
-process threads and observer overhead. Thread CPU covers the Python thread
-receiving each event. CPU spent in other native threads needs a process/resource
-observation. Scope wall and all selected clocks include instrumentation and
-scheduling costs.
+### Choose what to measure
+
+Every mode counts calls, returns and exception unwinds. Select the clocks
+before entering the scope. This avoids reading unused clocks on each call.
+
+| Question | `observe_calls` mode | Per-call clocks | Default Sentinel metric |
+| --- | --- | --- | --- |
+| How often does this run? | `"counts"` | None | `calls` |
+| How long does the caller wait? | `"wall"` | Elapsed time including waits | `wall` |
+| How much CPU time does this thread use? | `"cpu"` | Thread CPU time | `cpu` |
+| How do elapsed time and CPU time compare? | `"timings"` (default) | Both | `wall` |
+
+For example, use `observe_calls({"calculate": calculate}, mode="cpu")`
+to measure CPU time on the thread executing `calculate`. Disabled clock
+fields contain `None` in Python and `null` in JSON, including on dependency
+rows. A measured duration can be zero. Older readers that only understand
+`"timings"` and `"counts"` reject the new modes. Use a matching reader or
+keep the default for those readers.
+
+Inclusive durations in nanoseconds overlap when calls nest. Selected-exclusive
+time subtracts nested selected work on the same thread. Unselected nested
+work remains in its enclosing selected duration.
+
+All modes sample `scope_wall_ns` and `scope_process_cpu_ns` at scope boundaries.
+Process CPU includes all threads and observer overhead. Measuring CPU spent
+in other native threads needs a process/resource observation. Monitoring
+itself contributes to the measured durations.
 
 GC collection/collected/uncollectable counters are process-wide before/after
 snapshots. `gc_elapsed_ns` is unavailable (`None`) because the supported elapsed
@@ -160,9 +179,8 @@ delivers exception unwinds globally, so the `callbacks` counter can exceed
 twice the selected call count. Callable and native selections also subscribe
 to global call events. The observer reuses internal records up to the peak
 selected stack depth of each observed thread and releases them at shutdown.
-Use `mode="counts"` when both duration clocks are unnecessary.
 
-For a precise supported native call:
+### Select a native call
 
 ```python
 from smonitor.profiling import NativeCallTarget, observe_calls
@@ -243,8 +261,8 @@ The optional `dependencies` array in `smonitor.call-observation@1` aggregates
 completed calls across threads. Each entry links a target to its closest
 selected parent on the same thread. A null parent marks a selected root.
 Recursion can link a target to itself. Intervening unselected code remains
-invisible. Each entry records calls, unwinds and inclusive wall and thread
-CPU clocks. At most 64 × 65 pairs are possible, including roots. Aggregates
+invisible. Each entry records calls, unwinds and inclusive time for each
+enabled clock. At most 64 × 65 pairs are possible, including roots. Aggregates
 retain labels only. The default observer omits the array.
 
 For comparisons, give both scopes the same `workload_id` only when the

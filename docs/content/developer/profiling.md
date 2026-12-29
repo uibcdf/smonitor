@@ -66,5 +66,6 @@ coverage bounds and resource ownership.
 To investigate a slow span, [discover functions by package](observation.md#discover-functions-by-package)
 or select functions directly. Then
 [measure repeated work](observation.md#find-repeated-work-in-sentinel).
-The selected-call report supplies the actual nested times and counts
-needed to separate an expensive call from a frequently repeated one.
+Choose [per-call clocks](observation.md#choose-what-to-measure) before capture.
+Start with `mode="counts"` for repeated work. Select `"wall"` for latency or
+`"cpu"` for thread CPU time. The default records both clocks.
