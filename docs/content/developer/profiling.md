@@ -45,6 +45,11 @@ its most recent recorded durations. The `sample_count` field gives the number
 used for those percentiles. When it equals `count`, the percentiles cover the
 entire series. The same fields appear in `most_expensive_entries`.
 
+Reports and rich bundles reuse the per-series percentiles until another
+sample arrives for that series. A report still returns a fresh timing row
+with the current counts and session maximum. Tag timings use the
+retained timeline.
+
 `timings_by_module` sums the counts and uses the largest percentile and maximum
 from its individual timing series. Timing summaries are available with any
 timeline size. Use stable span names to reuse timing series across calls.

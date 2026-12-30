@@ -21,6 +21,7 @@ to qualify the exact revision. Record partial checks separately.
 | Call discovery | `ab4f32d`, `ff05793` for MolI/smonitor#60 | Find late candidates, withhold partial rankings and [repeat the control using package names](#automatic-call-discovery). |
 | Discovery cost | `d5a2022` for MolI/smonitor#61 | [Compare both revisions](#discovery-cost) and verify counts, clock choice and recursive attribution. |
 | Selected discovery entries | `d14dd60` for MolI/smonitor#65 | [Measure entry cost](#discovery-entry-cost) and verify live namespaces, clock choice and capture restrictions. |
+| Profiling reports | `b02d362` for MolI/smonitor#66 | [Measure repeated reports](#profiling-report-cost), new samples and atomic bundles. Check exact percentiles after window rotation. |
 | Focused observation | `88f71cf`, `9a99c97`, `2d103ce` for MolI/smonitor#62–63 | [Measure selected calls](#focused-observation-cost), check object identity and keep unrelated properties untouched. |
 | Selected clocks | `fb87b83`, `9af50aa`, `b36fe49` for MolI/smonitor#64 | [Compare modes](#compare-observation-modes) with fixed targets. Check missing clocks, valid zero durations, replay guidance and scientific results. |
 | Sentinel | [Session audit](#molsysmt-session-audit) | Record the exact software revisions, output agreement and evidence gaps. A second maintainer must record an independent replay before closing the adoption check. |
@@ -97,6 +98,33 @@ cost. Also compare `scope_process_cpu_ns` for all three longer observations.
 Check the [explicit selection](#selected-call-control) separately in the
 first ordering. Reconcile target labels, counts, unwinds, dependency
 counts, callbacks and scientific digests before interpreting timing changes.
+
+### Profiling report cost
+
+Run the [timing benchmark](../benchmarks/timing_summary_cost.py) from
+`b02d362` with each checkout in a fresh process. Use the same script and
+set `PYTHONPATH` to the checkout. It fills 1,024 samples per timing series
+and disables timeline retention. The benchmark checks exact P50 and P95
+against a sorted sample and compares an atomic bundle with the report.
+
+Two processes per revision on Linux, CPython 3.14.10 and CPU 12 ran in
+base, candidate, candidate, base order. Each process reports its median
+CPU time over five groups of reads or writes. Atomic bundles include
+collection, encoding and private file publication.
+
+| Operation | `e5520d4` ms | `b02d362` ms |
+| --- | ---: | ---: |
+| Report with 8 unchanged series | 1.27–1.28 | 0.036–0.045 |
+| Report with 128 unchanged series | 20.06–20.69 | 0.240–0.278 |
+| Atomic summary bundle with 128 unchanged series | 21.54–21.63 | 1.43–1.56 |
+| Write to four of 128 series and report | 19.76–19.89 | 0.83–0.93 |
+| Write to all 128 series and report | 19.47–19.78 | 21.12–21.54 |
+
+Recording one timing took 0.73–0.79 µs on the base and 0.74–0.78 µs on
+the candidate with 128 series. Filled windows with randomized durations
+exercise repeated sorts. The saving depends on how many timing series
+receive new samples between reads. Check the real checkpoint measurements
+and installed validation in [MolI/smonitor#51](https://git.uibcdf.org/MolI/smonitor/issues/51).
 
 ### Discovery entry cost
 

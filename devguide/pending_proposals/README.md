@@ -16,8 +16,6 @@ The table below is generated from front matter by
 
 <!-- generated: devguide_index -->
 
-| entry | status | issue | summary |
-| --- | --- | --- | --- |
-| [`profiling_percentile_reuse.md`](profiling_percentile_reuse.md) | `active` | [MolI/smonitor#66](https://git.uibcdf.org/MolI/smonitor/issues/66) | Reuse profiling percentiles in repeated reports |
+_No entries._
 
 <!-- /generated -->
