@@ -55,6 +55,11 @@ class _CallDiscovery(_CallMonitor):
         self._packages = frozenset(packages)
         self._prefixes = tuple(p + "." for p in self._packages)
         self._metric, self._limit = metric, limit
+        self._clock = None
+        if metric == "wall":
+            self._clock = time.perf_counter_ns
+        elif metric == "cpu":
+            self._clock = time.thread_time_ns
         self._max_candidates = max_candidates
         self._candidates = {}
         self._label_counts = {}
@@ -91,6 +96,7 @@ class _CallDiscovery(_CallMonitor):
         candidates = self._candidates
         owner, get_ident = self._owner, threading.get_ident
         get_frame = sys._getframe
+        lock = self._lock
 
         def start(code, offset):
             if not self._running or get_ident() != owner:
@@ -105,11 +111,39 @@ class _CallDiscovery(_CallMonitor):
                         modules[module] = selected
                 if not selected:
                     if id(code) in candidates:
-                        self._interrupt("ambiguous_code")
+                        with lock:
+                            if self._running:
+                                self._interrupt("ambiguous_code")
                     return
-                with self._lock:
-                    if self._running:
-                        self._discover(code, module)
+                with lock:
+                    if not self._running:
+                        return
+                    policy = get_capture_policy()
+                    if not policy.inherited_context or not policy.extra:
+                        self._interrupt("capture_restricted")
+                        return
+                    key = id(code)
+                    candidate = candidates.get(key)
+                    if candidate is None:
+                        candidate = self._register_candidate(code, key, module)
+                        if candidate is None:
+                            return
+                    elif candidate.module != module:
+                        self._interrupt("ambiguous_code")
+                        return
+                    # Keep the stack in the common monitor for interrupted-scope cleanup.
+                    state = self._states[0] if self._states else self._state()
+                    stack = state.stack
+                    if self._events >= self._max_events:
+                        self._interrupt("event_limit")
+                        return
+                    if len(stack) >= self._max_depth:
+                        self._interrupt("depth_limit")
+                        return
+                    clock = self._clock
+                    self._events += 1
+                    candidate.calls += 1
+                    stack.append((candidate, clock() if clock is not None else 0))
             except Exception:
                 self._callback_failed()
 
@@ -128,51 +162,26 @@ class _CallDiscovery(_CallMonitor):
         self._label_counts[base] = max(suffix, 1)
         return label
 
-    def _discover(self, code, module):
-        policy = get_capture_policy()
-        if not policy.inherited_context or not policy.extra:
-            self._interrupt("capture_restricted")
-            return
-        key = id(code)
-        candidate = self._candidates.get(key)
-        if candidate is None:
-            name = code.co_qualname.replace(".<locals>.", ".")
-            if (
-                not code.co_flags & inspect.CO_OPTIMIZED
-                or code.co_flags & _UNSUPPORTED
-                or not _MODULE.fullmatch(module)
-                or not _MODULE.fullmatch(name)
-            ):
-                self._skipped += 1
-                return
-            if len(self._candidates) >= self._max_candidates:
-                self._interrupt("candidate_limit")
-                return
-            label = self._label(module, name)
-            candidate = self._candidates[key] = _Candidate(module, label)
-            self._selection[label] = code
-            self._codes[key] = code
-            # Enable returns on the first invocation, including that invocation.
-            self._monitoring.set_local_events(self.tool_id, code, self._monitoring.events.PY_RETURN)
-        elif candidate.module != module:
-            self._interrupt("ambiguous_code")
-            return
-        # Discovery only observes the entering thread. Keep its bounded stack
-        # under the common monitor's ownership for cleanup on interrupted runs.
-        state = self._states[0] if self._states else self._state()
-        if self._events >= self._max_events:
-            self._interrupt("event_limit")
-        elif len(state.stack) >= self._max_depth:
-            self._interrupt("depth_limit")
-        else:
-            self._events += 1
-            candidate.calls += 1
-            start = 0
-            if self._metric == "wall":
-                start = time.perf_counter_ns()
-            elif self._metric == "cpu":
-                start = time.thread_time_ns()
-            state.stack.append((candidate, start))
+    def _register_candidate(self, code, key, module):
+        name = code.co_qualname.replace(".<locals>.", ".")
+        if (
+            not code.co_flags & inspect.CO_OPTIMIZED
+            or code.co_flags & _UNSUPPORTED
+            or not _MODULE.fullmatch(module)
+            or not _MODULE.fullmatch(name)
+        ):
+            self._skipped += 1
+            return None
+        if len(self._candidates) >= self._max_candidates:
+            self._interrupt("candidate_limit")
+            return None
+        label = self._label(module, name)
+        candidate = self._candidates[key] = _Candidate(module, label)
+        self._selection[label] = code
+        self._codes[key] = code
+        # Enable returns on the first invocation, including that invocation.
+        self._monitoring.set_local_events(self.tool_id, code, self._monitoring.events.PY_RETURN)
+        return candidate
 
     def _unwind_event(self, code, offset, exception):
         self._finish_python(code, offset, None, outcome="unwinds")
@@ -194,10 +203,10 @@ class _CallDiscovery(_CallMonitor):
                     return
                 _, start = stack.pop()
                 candidate.unwinds += outcome == "unwinds"
-                if self._metric == "calls":
+                clock = self._clock
+                if clock is None:
                     return
-                end = time.perf_counter_ns() if self._metric == "wall" else time.thread_time_ns()
-                elapsed = end - start
+                elapsed = clock() - start
                 candidate.inclusive += elapsed
                 candidate.exclusive += elapsed
                 # Each selected child subtracts its duration exactly once,
