@@ -16,8 +16,6 @@ The table below is generated from front matter by
 
 <!-- generated: devguide_index -->
 
-| entry | status | issue | summary |
-| --- | --- | --- | --- |
-| [`discovery_namespace_cost.md`](discovery_namespace_cost.md) | `active` | [MolI/smonitor#65](https://git.uibcdf.org/MolI/smonitor/issues/65) | Reduce automatic discovery namespace lookup cost |
+_No entries._
 
 <!-- /generated -->

@@ -20,6 +20,7 @@ to qualify the exact revision. Record partial checks separately.
 | Selected call costs | `8dca858`, `75a02e6` for MolI/smonitor#57 | Reconcile parent and child clocks, isolate an extra call and repeat the [contact analysis](#selected-call-control). |
 | Call discovery | `ab4f32d`, `ff05793` for MolI/smonitor#60 | Find late candidates, withhold partial rankings and [repeat the control using package names](#automatic-call-discovery). |
 | Discovery cost | `d5a2022` for MolI/smonitor#61 | [Compare both revisions](#discovery-cost) and verify counts, clock choice and recursive attribution. |
+| Selected discovery entries | `d14dd60` for MolI/smonitor#65 | [Measure entry cost](#discovery-entry-cost) and verify live namespaces, clock choice and capture restrictions. |
 | Focused observation | `88f71cf`, `9a99c97`, `2d103ce` for MolI/smonitor#62–63 | [Measure selected calls](#focused-observation-cost), check object identity and keep unrelated properties untouched. |
 | Selected clocks | `fb87b83`, `9af50aa`, `b36fe49` for MolI/smonitor#64 | [Compare modes](#compare-observation-modes) with fixed targets. Check missing clocks, valid zero durations, replay guidance and scientific results. |
 | Sentinel | [Session audit](#molsysmt-session-audit) | Record the exact software revisions, output agreement and evidence gaps. A second maintainer must record an independent replay before closing the adoption check. |
@@ -96,6 +97,29 @@ cost. Also compare `scope_process_cpu_ns` for all three longer observations.
 Check the [explicit selection](#selected-call-control) separately in the
 first ordering. Reconcile target labels, counts, unwinds, dependency
 counts, callbacks and scientific digests before interpreting timing changes.
+
+### Discovery entry cost
+
+Use [the discovery benchmark](../benchmarks/discovery_cost.py) and the
+[fresh-process procedure](#discovery-cost). On CPython 3.14.10, the
+following ranges are from four processes per revision on CPU 12 in
+base, candidate, candidate, base order followed by the reverse. Each
+process reports median CPU time per operation in nanoseconds over five
+scopes.
+
+| Operation | `6f402c2` ns | `d14dd60` ns |
+| --- | ---: | ---: |
+| Nested pair, elapsed time | 4,794–6,130 | 4,349–4,690 |
+| Nested pair, thread CPU | 8,076–8,807 | 7,335–8,456 |
+| Nested pair, counts | 3,972–4,509 | 3,704–4,155 |
+| Pair plus 48 unrelated calls | 30,819–31,722 | 30,045–33,469 |
+| One unrelated call | 527–590 | 527–570 |
+
+Repeat the [automatic contact control](#automatic-call-discovery) in
+both revision orders. Compare discovery CPU and unobserved CPU in each
+`cost.json`. Verify the shortlist, call counts, coverage and science
+independently of the timing. The measurements apply to the host and
+workloads tested. [Validation record](https://git.uibcdf.org/MolI/smonitor/issues/51)
 
 ### Discovery cost
 

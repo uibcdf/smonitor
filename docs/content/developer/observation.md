@@ -52,10 +52,11 @@ Supply 1–32 ASCII module names of at most 128 characters each. A package name
 includes its submodules. For example, `["analysis"]` covers `analysis.contacts`
 and excludes `analysis_backup`. Discovery checks the executing namespace of
 each function on the entering thread. This allows code loaded during the run
-and keeps a decorator wrapper in its own namespace. It does not import the
-packages. Only synchronous Python bodies with ordinary qualified identifiers
-are eligible. Generator and coroutine bodies, lambdas, module initialization
-and native calls cannot become targets.
+and keeps a decorator wrapper in its own namespace. Discovery reads the
+executing globals even if a function's `__module__` attribute was reassigned.
+Discovery needs no package imports. Only synchronous Python bodies with
+ordinary qualified identifiers are eligible. Generator and coroutine bodies,
+lambdas, module initialization and native calls cannot become targets.
 
 By default `metric="wall"` ranks by elapsed time after subtracting nested
 eligible functions. Use `"cpu"` for the equivalent thread CPU time or
