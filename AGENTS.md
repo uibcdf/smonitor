@@ -14,6 +14,11 @@ and [working-instruction rules](MOLSYSSUITE_GUIDE.md#durable-working-instruction
 For work under `devguide/`, also read `devguide/AGENTS.md` and its local
 reporting protocol. Keep repository-specific instructions below.
 
+When changing a public operation, provider or recording capability, consult
+the [Recorda boundary review](devguide/recorda_review.md). Reassess ownership
+if SMonitor starts making a persistent scientific decision or performing a
+retry on behalf of an application.
+
 ## External Tooling Guides (Required for Development)
 
 These guides are required reading for anyone developing this library. They describe how external tools must be used here.

@@ -14,6 +14,8 @@ belongs to `8c3f8df`. Later source changes need their own evidence.
 - Start with the [current work and acceptance checks](implementation_plan.md#current-work).
 - See the [API review](api.md) and [event model](event_model.md) for
   profile precedence, handler ownership and scoped catalog receipts.
+- See the [Recorda boundary review](recorda_review.md) for diagnostic evidence,
+  caller-owned outcomes and review triggers.
 - Track [source validation and Sentinel replay](https://git.uibcdf.org/MolI/smonitor/issues/51)
   separately from [consumer receiving](https://git.uibcdf.org/MolI/MolSysSuite/issues/159).
 - When switching revisions in an editable checkout, run
