@@ -254,6 +254,7 @@ class _TimingSeries:
     max_ms: float
     count: int = 1
     series_limited: bool = False
+    _percentiles: tuple[int, float, float] | None = None
 
     def append(self, duration_ms: float) -> None:
         if self.count < _TIMING_SAMPLE_LIMIT:
@@ -263,6 +264,23 @@ class _TimingSeries:
         self.count += 1
         if duration_ms > self.max_ms:
             self.max_ms = duration_ms
+
+    def percentiles(self) -> tuple[float, float]:
+        """Read exact percentiles while holding the manager's profiling lock."""
+        count = self.count
+        if count == 1:
+            sample = self.samples[0]
+            return sample, sample
+        cached = self._percentiles
+        if cached is None or cached[0] != count:
+            ordered = sorted(self.samples)
+            last = len(ordered) - 1
+            cached = self._percentiles = (
+                count,
+                ordered[int(0.5 * last)],
+                ordered[int(0.95 * last)],
+            )
+        return cached[1], cached[2]
 
 
 class Manager:
@@ -1353,13 +1371,10 @@ class Manager:
         timings_summary = {}
         with self._profiling_lock:
             for key, series in self._timings.items():
-                values_sorted = sorted(series.samples)
-                n = len(values_sorted)
-                p50 = values_sorted[int(0.5 * (n - 1))]
-                p95 = values_sorted[int(0.95 * (n - 1))]
+                p50, p95 = series.percentiles()
                 timings_summary[key] = {
                     "count": series.count,
-                    "sample_count": n,
+                    "sample_count": len(series.samples),
                     "p50_ms": p50,
                     "p95_ms": p95,
                     "max_ms": series.max_ms,

@@ -232,6 +232,43 @@ def test_timing_percentiles_use_recent_samples_and_totals_cover_the_session():
     }
 
 
+def test_reports_sort_only_updated_sample_windows(monkeypatch):
+    from smonitor.core import manager as manager_module
+
+    manager = smonitor.configure(handlers=[], profiling_buffer_size=0)
+    for duration in reversed(range(1024)):
+        manager.record_timing("analysis", float(duration))
+    for duration in (10.0, 20.0, 50.0):
+        manager.record_timing("preparation", duration)
+
+    sorts = []
+
+    def count_sort(samples):
+        sorts.append(len(samples))
+        return sorted(samples)
+
+    monkeypatch.setattr(manager_module, "sorted", count_sort, raising=False)
+    first = manager.report()
+    assert sorts == [1024, 3]
+    expected = first["timings"]["analysis"].copy()
+    first["timings"]["analysis"]["p95_ms"] = -1.0
+    assert manager.report()["timings"]["analysis"] == expected
+    assert sorts == [1024, 3]
+
+    # The full window evicts its first sample even though the sample count stays fixed.
+    manager.record_timing("analysis", 0.0)
+    latest = smonitor.collect_bundle(include_events=False)["report"]["timings"]
+    assert sorts == [1024, 3, 1024]
+    assert latest["analysis"] == {
+        "count": 1025,
+        "sample_count": 1024,
+        "p50_ms": 510.0,
+        "p95_ms": 970.0,
+        "max_ms": 1023.0,
+    }
+    assert latest["preparation"] == first["timings"]["preparation"]
+
+
 def test_slow_signal_event_is_emitted_when_threshold_is_crossed():
     manager = smonitor.configure(
         profile="dev",
